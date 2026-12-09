@@ -79,6 +79,12 @@ export CYCLETLS_PORT="${XCHAT_CYCLETLS_PORT:-19220}"
 
 BRIDGE_PID=""
 BRIDGE_RUNNING=0
+BRIDGE_STARTED_AT=0
+# Fast crash-loop guard (2026-12-09): when the sidecar dies within 30 s of
+# starting (dead auth_token, upstream frontend change, XChat recover failure),
+# restarting every 5 s burns CPU and floods the journal for days. Back off
+# exponentially (5→10→…→300 s) and reset once a run survives 30 s.
+BRIDGE_BACKOFF=5
 ENV_SIG=""
 
 stop_bridge() {
@@ -127,10 +133,23 @@ while true; do
         # this liveness check BRIDGE_RUNNING stayed 1 forever, so the X relay
         # was silently dead until the whole unit was restarted.
         if [[ "$BRIDGE_RUNNING" -eq 1 ]] && ! kill -0 "$BRIDGE_PID" 2>/dev/null; then
-            echo "[xchat-bridge] sidecar (pid $BRIDGE_PID) exited — restarting"
+            now_ts="$(date +%s)"
+            lived=$(( now_ts - ${BRIDGE_STARTED_AT:-0} ))
+            echo "[xchat-bridge] sidecar (pid $BRIDGE_PID) exited after ${lived}s — restarting"
+            if [[ "$lived" -lt 30 ]]; then
+                BRIDGE_BACKOFF=$(( BRIDGE_BACKOFF * 2 ))
+                if [[ "$BRIDGE_BACKOFF" -gt 300 ]]; then
+                    BRIDGE_BACKOFF=300
+                fi
+                echo "[xchat-bridge] fast exit — next attempt in ${BRIDGE_BACKOFF}s (backoff)"
+            else
+                BRIDGE_BACKOFF=5
+            fi
             BRIDGE_PID=""
             BRIDGE_RUNNING=0
             ENV_SIG=""
+            sleep "$BRIDGE_BACKOFF"
+            continue
         fi
 
         if [[ "$BRIDGE_RUNNING" -eq 0 ]]; then
@@ -147,6 +166,7 @@ while true; do
             setsid "$DENO" run -A xchat_bridge.mjs &
             BRIDGE_PID=$!
             BRIDGE_RUNNING=1
+            BRIDGE_STARTED_AT="$(date +%s)"
             echo "[xchat-bridge] sidecar started (pid $BRIDGE_PID)"
         fi
         ENV_SIG="$SIG"

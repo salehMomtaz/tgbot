@@ -212,6 +212,12 @@ hands out depend on it. Do not re-add a webapp Mini App without an explicit ask.
    cookies into the IG jar). Its logged-in gate reads `page.content()` **before**
    `context.close()` — after close it silently no-ops. One-time repair tool:
    `venv/bin/python tools/normalize_cookie_jar.py ig`.
+   **Proxy selection is per-jar (`_proxy_for_jar`, 2026-12-09).** Only the
+   IP-bound DM jars (`igcookies.txt`, `xcookies.txt`) go through
+   `DIRECT_FORWARD_PROXY`; YouTube/TikTok refresh DIRECT because their real
+   download traffic is direct (YTDLP_PROXY unset). X also refreshes direct
+   while its proxy breaker is open. Sending all four through a dead proxy made
+   every YT/TT/X visit time out and silently stopped those jars rotating.
 
    **The headless cookie refresher must NEVER overwrite a jar it was logged
    out of (2026-09-04 fix).** The old refresher replaced the ENTIRE jar with

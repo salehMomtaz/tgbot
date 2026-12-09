@@ -105,6 +105,43 @@ def _parse_netscape_to_playwright(path: str) -> List[dict]:
         logger.warning(f"[CookieRefresh] parse {path} failed: {e}")
     return cookies
 
+_PROXY_BOUND_JARS = {"igcookies.txt", "xcookies.txt"}
+
+
+def _proxy_for_jar(cookie_path: str) -> str | None:
+    """Return the proxy a jar's browser refresh must use (None = direct).
+
+    Only the jars whose session is bound to the DM worker's egress use the
+    proxy (Instagram + X private APIs run through DIRECT_FORWARD_PROXY for IP
+    parity). YouTube/TikTok downloads go DIRECT (YTDLP_PROXY is unset), so
+    their refresh must be direct too: tying them to the residential proxy only
+    matched an egress the real traffic never uses, and when the proxy died
+    (2026-11, 410 Gone for weeks) every visit timed out and those jars silently
+    stopped rotating.
+
+    X also falls back to direct while its proxy circuit breaker is open, so the
+    jar is refreshed from the same egress the worker is currently using.
+    """
+    base = os.path.basename(cookie_path)
+    if base not in _PROXY_BOUND_JARS:
+        return None
+    proxy = (getattr(config, "DIRECT_FORWARD_PROXY", None)
+             or getattr(config, "PROXY_URL", None))
+    if not proxy:
+        return None
+    if base == "xcookies.txt":
+        try:
+            from modules.direct_forward.twitter import _proxy_usable
+            if not _proxy_usable():
+                logger.info("[CookieRefresh] X proxy breaker is open — "
+                            "refreshing xcookies.txt direct (same egress the "
+                            "X worker uses)")
+                return None
+        except Exception:
+            pass
+    return proxy
+
+
 async def _refresh_one(cookie_path: str, url: str, wait_hint: str = None,
                        allowed_domains: tuple = ()) -> bool:
     """Refresh a single jar via headless Chromium. Returns True if cookies changed and were written.
@@ -160,8 +197,9 @@ async def _refresh_one(cookie_path: str, url: str, wait_hint: str = None,
         logger.warning(f"[CookieRefresh] no parseable cookies in {cookie_path} — skip")
         return False
 
-    # Use proxy if configured (same as DM worker, avoids impossible travel)
-    proxy = getattr(config, "DIRECT_FORWARD_PROXY", None) or getattr(config, "PROXY_URL", None)
+    # Proxy: only the jars whose session is bound to the DM worker's egress use
+    # it (see _proxy_for_jar).
+    proxy = _proxy_for_jar(cookie_path)
     proxy_server = None
     if proxy:
         # Playwright expects {"server": "http://host:port", "username":..., "password":...}

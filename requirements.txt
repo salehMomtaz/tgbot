@@ -34,10 +34,11 @@ python-dotenv
 bgutil-ytdlp-pot-provider>=2.0.2
 # Direct-forward DM relay (modules/direct_forward/). Local libraries speaking
 # the platforms' own private APIs — no third-party relay services.
-# instagrapi 3.2.9 (2026-11-10 upgrade): current Android app profile (449),
-# public-UA configuration, and the realtime/MQTToT client. Requires
-# curl_cffi>=0.15, hence the lifted TikTok pin above.
-instagrapi==3.2.9
+# instagrapi 3.2.26 (2026-12-09 audit upgrade; was 3.2.9 on 2026-11-10):
+# current Android app profile, public-UA configuration, and the realtime
+# client. Requires curl_cffi>=0.15, hence the lifted TikTok pin above.
+# Patch points used by utils/ig_anti_detect.py verified on 3.2.26.
+instagrapi==3.2.26
 # curl-backed requests adapter giving instagrapi's PRIVATE session a real
 # Chrome TLS fingerprint (utils/ig_anti_detect.py). 1.2.3 requires
 # curl_cffi>=0.14, which the lifted TikTok pin now allows.
