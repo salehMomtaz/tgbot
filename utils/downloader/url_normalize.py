@@ -161,10 +161,26 @@ def _apply_pot_options(ydl_opts: dict, url: str) -> dict:
         opts["extractor_args"]["youtubepot-bgutilhttp"] = {
             "base_url": [f"http://127.0.0.1:{config.YTDLP_POT_PORT}"]
         }
-        player_client = getattr(config, "YTDLP_POT_PLAYER_CLIENT", "mweb") or "mweb"
-        opts["extractor_args"]["youtube"] = {
-            "player_client": [player_client]
-        }
+        # Player client: by DEFAULT let yt-dlp choose its own client set.
+        #
+        # 2026-12-09: pinning this to `mweb` (the old default) BROKE YouTube.
+        # YouTube now answers the mweb/web/web_safari/tv clients with
+        # storyboard-only responses when they are requested in isolation
+        # (verified live: `player_client=mweb` -> 4 storyboard formats, 0
+        # audio, 0 video; no pin -> 48 formats, 5 audio + 37 video). The effect
+        # the operator saw was "no 🎵 audio options" (sometimes a lone 360p
+        # `18`), and later the misleading "cookie jar is bot-flagged"
+        # storyboard error. yt-dlp's default set queries multiple clients and
+        # merges their formats, which is what YouTube currently expects.
+        #
+        # An explicit value is still honoured for forensics (e.g. reproduce a
+        # client-specific bug), but "", "auto", "default" and "none" mean
+        # "let yt-dlp decide" and MUST stay the shipped default.
+        player_client = (getattr(config, "YTDLP_POT_PLAYER_CLIENT", "") or "").strip()
+        if player_client.lower() not in ("", "auto", "default", "none"):
+            opts["extractor_args"]["youtube"] = {
+                "player_client": [player_client]
+            }
         opts["js_runtimes"] = {"deno": {}}
         return opts
 

@@ -121,7 +121,7 @@ async def _handle_pot_action(client, callback_query: CallbackQuery, action: str)
                 "🔍 **YouTube Access Diagnosis**\n\n"
                 f"• No auth: `{report['no_auth_count']}` real formats\n"
                 f"• Cookies only: `{report['cookies_count']}` real formats\n"
-                f"• Cookies + PO token + mweb: `{report['full_count']}` real formats\n\n"
+                f"• Cookies + PO token (auto clients): `{report['full_count']}` real formats\n\n"
                 f"**Recommendation:** {report['recommendation']}"
             )
         except Exception as e:

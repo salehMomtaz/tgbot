@@ -110,8 +110,10 @@ def diagnose_youtube_access(test_url: str = "https://www.youtube.com/watch?v=jSi
     if cookie_path:
         cookie_manager.commit(cookie_path, success=bool(cookies_only))
 
-    # 3) Full stack: cookies + PO token + mweb (only if the provider is running).
-    #    _apply_pot_options raises when the provider is down, so guard it.
+    # 3) Full stack: cookies + PO token + yt-dlp's default player clients
+    #    (only if the provider is running). _apply_pot_options raises when the
+    #    provider is down, so guard it. Do NOT pin a single player client:
+    #    `mweb` alone now returns storyboards only (2026-12-09).
     full_stack = None
     pot_available = getattr(shared, "POT_AVAILABLE", False)
     original_pot = shared.is_pot_enabled()

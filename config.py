@@ -100,7 +100,12 @@ YTDLP_POT_PROVIDER_PATH = os.getenv("YTDLP_POT_PROVIDER_PATH", "bgutil-provider/
 # bgutil git ref to clone (pinned for reproducible deploys; bump deliberately).
 YTDLP_POT_PROVIDER_REF = os.getenv("YTDLP_POT_PROVIDER_REF", "1.3.1")
 YTDLP_POT_DENO_BIN = os.getenv("YTDLP_POT_DENO_BIN", "deno")
-YTDLP_POT_PLAYER_CLIENT = os.getenv("YTDLP_POT_PLAYER_CLIENT", "mweb")
+# yt-dlp player client for YouTube extractions. EMPTY = let yt-dlp pick its
+# own default client set (the only supported mode). Do NOT pin `mweb`: as of
+# 2026-12 it returns storyboard-only responses when requested alone, which
+# silently removed every video/audio format (the "no audio options" bug).
+# An explicit client is honoured only for forensics/debugging.
+YTDLP_POT_PLAYER_CLIENT = os.getenv("YTDLP_POT_PLAYER_CLIENT", "")
 
 # =========================================================================
 # Database and Cookie paths

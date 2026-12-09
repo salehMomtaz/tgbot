@@ -153,6 +153,18 @@ hands out depend on it. Do not re-add a webapp Mini App without an explicit ask.
    the session (public reels should never burn login state). Download time
    mirrors the ladder (`download_media` retries a 400 with cookies).
 
+   **NEVER pin a single YouTube player client (2026-12-09).** The old
+   `YTDLP_POT_PLAYER_CLIENT=mweb` broke every YouTube link: requested in
+   isolation, `mweb` (and `web`/`web_safari`/`tv`) now answers with
+   **storyboard-only** formats — 0 video, 0 audio — so the keyboard showed a
+   lone `🎥 360p` (format 18) or the misleading "cookie jar is bot-flagged"
+   storyboard error. yt-dlp's own default client set queries several clients
+   and merges them (verified live: no pin → 48 formats, 5 audio + 37 video;
+   `mweb` → 4 storyboards). `_apply_pot_options` therefore leaves
+   `extractor_args["youtube"]` unset unless the operator sets a client
+   explicitly, and `config.YTDLP_POT_PLAYER_CLIENT` ships **empty**.
+   Regression test: `tests/test_pot_player_client.py`.
+
 4. **Cookie jars: snapshot per run, write-back on success, locked at rest.**
    `main.py::initialize_cookie_jars` locks the four primary jars
    (`cookies/{youtube,instagram,tiktok,twitter}/*.txt`) to `0o444`. Every

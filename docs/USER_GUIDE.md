@@ -37,7 +37,7 @@ This is the *how to use it* companion to `README.md` (overview) and `blueprint.m
 
 1. You send `https://www.instagram.com/reel/DVjNXkOkVxC/` (or YouTube, TikTok, X, etc).
 2. Bot `POST`s to `DownloadQueue` (single worker, priority `free 0` < `basic 1` < `plus 2` < `pro 3`).
-3. `extract_formats` runs off the event loop (`run_in_executor`) -- `YouTube` is `cookies + PO token` only (`mweb` + `127.0.0.1:4416`, no fallback), others `cookies -> no-auth` with `400` retry. **Instagram never reaches `extract_formats`/yt-dlp** (instagrapi-only). Each video button size is `video_stream + best_audio` (merged `+bestaudio` height-capped chain, not the old `+bestaudio/best` collapse `5003d78`).
+3. `extract_formats` runs off the event loop (`run_in_executor`) -- `YouTube` is `cookies + PO token` only (PO provider on `127.0.0.1:4416` + yt-dlp's **default player-client set**; never pin one client, no fallback), others `cookies -> no-auth` with `400` retry. **Instagram never reaches `extract_formats`/yt-dlp** (instagrapi-only). Each video button size is `video_stream + best_audio` (merged `+bestaudio` height-capped chain, not the old `+bestaudio/best` collapse `5003d78`).
 4. For IG DASH reels with no `filesize`/`tbr`/`duration`, `_apply_cdn_size_probes` `HEAD`/`Range-GET` gets real `Content-Length` (exact, drops `~`); YouTube/TikTok are never probed.
 5. You tap `🎥 1080p (120M)` or `🎵 128k (~5M)`. `>2 GB` shows `🔒` + `lock` callback unless `premium_allowed`.
 6. `download_media` merges `fmt+bestaudio` to `mp4` (video) or `m4a` (audio, no re-encode bloat), `ffmpeg` square-crops thumbnail (fallback frame `320x320` if no cover, e.g. TikTok `.image` magic-bytes scan), embeds `duration`/`width`/`height`.

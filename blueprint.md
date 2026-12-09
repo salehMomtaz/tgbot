@@ -69,7 +69,7 @@ with the open-source **bgutil-ytdlp-pot-provider**:
 - The yt-dlp plugin that actually requests tokens is **pip-installed**
   (`bgutil-ytdlp-pot-provider` in `requirements.txt`) and auto-discovered by
   yt-dlp — no symlink hack.
-- `utils/downloader/url_normalize.py::_apply_pot_options` injects `player_client=mweb` + the
+- `utils/downloader/url_normalize.py::_apply_pot_options` injects the PO-token provider +
   plugin's PO-token options into every YouTube extraction. For YouTube it **raises
   `RuntimeError`** when the provider is down (no silent fallback).
 
