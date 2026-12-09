@@ -5,7 +5,7 @@ days of logs and the whole bot (sub-services, side services, dependencies,
 upgrades).
 
 Window: `logs/bot.log` covers **2026-11-18 08:01 → 2026-12-09 14:25** (the
-5 MB rotation), so the full 15 days were scanned. 578 WARNING/ERROR lines in
+5 MB rotation), so the full 15 days were scanned. 575 WARNING/ERROR lines in
 35 normalised groups; 9 tracebacks (all one X media-fetch incident).
 
 ## 1. YouTube lost its audio column (primary bug)
