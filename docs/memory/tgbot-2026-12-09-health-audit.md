@@ -82,7 +82,16 @@ points matched (`_configure_private_session_retry`, `base_headers`,
 private UA 449, `pip check` clean. IG stays paused/latched, so no live login
 was attempted.
 
-## 5. Log audit — everything else is known/benign
+## 5. X bridge cursor was only saved at batch end (found during the replay)
+
+The 213-message XChat replay exposed a second bug: `_twitter_worker` advanced
+the cursor in memory per relayed line but wrote `direct_forward_state.json`
+only **after the whole batch**. A restart mid-batch (a deploy, a crash) re-ran
+every line already sent — observed live: five duplicate relays after the
+2026-12-09 restart. Fixed: save after each completed relay (and after a
+3-strike skip), so a restart resumes from the last delivered message.
+
+## 6. Log audit — everything else is known/benign
 
 - `SaveBigFilePart` FloodWait ×416 — Telegram pacing, normal.
 - Pyrogram connect timeouts ×44 — transient network, self-recovered.
@@ -98,8 +107,7 @@ was attempted.
   (`youtube.com/YAaOrB9wCMk` without `/watch?v=`, user error; the correct link
   worked).
 
-## 6. Runtime status at audit time (2026-12-09 ~14:30 UTC)
-
+## 7. Runtime status at audit time (2026-12-09 ~14:30 UTC)
 - `tgbot`, `tgbot-monitor`, `tgbot-xchat-bridge`, `cookie-watch` all active;
   monitor reporting every 16 min (98,000+ samples), 28.8 MB RSS.
 - Uptime 18 days; load 1.09; RAM 1.16/3.9 GB; disk 22% (21G/96G).

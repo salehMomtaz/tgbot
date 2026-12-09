@@ -874,6 +874,15 @@ hands out depend on it. Do not re-add a webapp Mini App without an explicit ask.
     line to keep the watchdog quiet. Recovery for a cursor that ran ahead:
     `tools/recover_x_gap.py` (stop bot+bridge, rewind the conv cursor, replay).
 
+    **The X bridge cursor is persisted after EVERY relayed line (2026-12-09).**
+    `_state_save_owned` used to run once after the whole bridge batch. A
+    213-message XChat backlog takes minutes, so any restart mid-batch rewound
+    the on-disk cursor to the batch start and re-relayed everything already
+    sent (five duplicate relays after a deploy). Save inside the loop after
+    each `_advance(line)` (and after a 3-strike skip); the ~15 KB atomic merge
+    is negligible next to the download it just completed. Do not move it back
+    to batch-end only.
+
     **IG reactions + X linking (2026-09-15).** The IG worker reacts to each DM it
     receives from the paired contact with `config.IG_DIRECT_REACT_EMOJI` (default
     👍, empty disables) via instagrapi's `direct_send_reaction` — an IG private
