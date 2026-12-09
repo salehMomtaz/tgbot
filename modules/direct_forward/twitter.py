@@ -1241,6 +1241,14 @@ async def _twitter_worker(bot_client, premium_client, chat_id: int, queue) -> No
                                                      bot_client, premium_client, uid, state)
                         fail_counts.pop(str(lid), None)
                         _advance(line)
+                        # Persist EACH completed relay, not just the batch end.
+                        # A backlog can take many minutes; a restart mid-batch
+                        # used to rewind the cursor to the batch start and
+                        # re-relay everything already sent (observed 2026-12-09:
+                        # five duplicates after a deploy restart). The write is
+                        # a ~15 KB atomic merge, cheap next to the download it
+                        # just completed.
+                        await _state_save_owned(state, {"x"})
                     except Exception as e:
                         n = int(fail_counts.get(str(lid), 0)) + 1
                         fail_counts[str(lid)] = n
@@ -1252,6 +1260,7 @@ async def _twitter_worker(bot_client, premium_client, chat_id: int, queue) -> No
                                            f"(cursor advanced).")
                             fail_counts.pop(str(lid), None)
                             _advance(line)
+                            await _state_save_owned(state, {"x"})
                         else:
                             break  # leave this and the rest for the next poll
                 await _state_save_owned(state, {"x"})
