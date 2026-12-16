@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "dependencies": {
-    "emusks": "^2.3.25",
+    "emusks": "^2.3.27",
     "x-client-transaction-id": "^0.3.2"
   }
 }

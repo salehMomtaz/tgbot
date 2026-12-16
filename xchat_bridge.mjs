@@ -212,6 +212,16 @@ async function main() {
     console.error("[xchat_bridge] login succeeded but no viewer id.");
     Deno.exit(2);
   }
+  // 2026-12-16: X's home page moved off window.__INITIAL_STATE__ / Result.Ok
+  // (the new server-rendered payload exposes viewerId/viewerScreenName), so
+  // emusks' login() logs "failed to extract the logged-in user from the home
+  // page" and leaves client.user unset. xchat.recover() only needs the viewer
+  // id, and account.viewer() above already resolved it through GraphQL — seed
+  // it so recover() doesn't abort with "xchat.recover: log in first".
+  if (!client.user?.id) {
+    client.user = me;
+    console.log("[xchat_bridge] home-page viewer not parsed — seeded client.user from account.viewer()");
+  }
 
   await client.xchat.recover(PIN);
   console.log(`[xchat_bridge] logged in as @${me.username} (${me.id}); XChat identity recovered.`);
