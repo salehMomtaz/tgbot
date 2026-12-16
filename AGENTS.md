@@ -267,8 +267,10 @@ hands out depend on it. Do not re-add a webapp Mini App without an explicit ask.
    succeeded with curl_cffi **0.16.3** (chrome151 target) + yt-dlp 2026.11.04,
    so the chrome142+ block documented in yt-dlp#17403 no longer reproduces.
    instagrapi 3.x requires `curl_cffi>=0.15`, and `curl-adapter==1.2.3` needs
-   `>=0.14`; `0.16.3` is the latest **stable** (0.16.4b1 is a beta, and
-   `--pre` would otherwise pick it). Re-test TikTok on every bump; if the
+   `>=0.14`. `0.16.3` is **held** even though 0.17.1 is the newest stable:
+   the latest `curl-adapter==1.2.3` caps `curl_cffi<0.17`, and instagrapi's
+   private API needs that adapter's Chrome TLS fingerprint. Revisit when
+   curl-adapter ships 0.17 support. Re-test TikTok on every bump; if the
    "Site Maintenance"/"Unexpected response" page returns, pin back to the last
    known-good target. The `--pre` channel is what keeps yt-dlp on nightly.
 
@@ -714,6 +716,20 @@ hands out depend on it. Do not re-add a webapp Mini App without an explicit ask.
     harmless sleeping no-op until configured). Because the wrapper self-reloads,
     X self-DM is fully activatable in-chat (Admin → 📨 Direct-Forward →
     🔑 Set X Chat PIN) with no ssh/systemctl.
+    **X home page template dropped its embedded viewer (2026-12-16).** X's
+    server-rendered home page no longer contains `window.__INITIAL_STATE__` or
+    the `Result.Ok` viewer payload (the new payload exposes `viewerId` /
+    `viewerScreenName`). emusks' `login()` then logs `failed to extract the
+    logged-in user from the home page` and leaves `client.user` unset, so
+    `client.xchat.recover(PIN)` aborts with `xchat.recover: log in first`
+    (bridge crash-loop; supervisor backoff caps at 300 s). `xchat_bridge.mjs`
+    now seeds `client.user = me` from `client.account.viewer()` when
+    `client.user?.id` is missing, before calling `recover()`; the bridge logs
+    `home-page viewer not parsed — seeded client.user from account.viewer()`
+    and recovers normally. emusks floor is `^2.3.27` (latest), but its
+    parser still lacks this template, so keep the bridge-side fallback even
+    after future emusks bumps. Regression test:
+    `tests/test_xchat_bridge_identity.py`.
     **twikit's transaction bootstrap is pinned to `x.com/i/jf/` (2026-11-23).**
     X rolled the Rolldown frontend out to `/` and `/home`, which no longer
     serve the `ondemand.s` webpack chunk map that twikit's
