@@ -211,7 +211,18 @@ fi
 # 5. bgutil PO-token provider source + native canvas build
 # ---------------------------------------------------------------------------
 if [[ -f "bgutil-provider/server/src/main.ts" ]]; then
-    log "bgutil provider already present (bgutil-provider/)."
+    have_ref="$(git -C bgutil-provider describe --tags --exact-match HEAD 2>/dev/null || true)"
+    if [[ -n "$have_ref" && "$have_ref" != "$BGUTIL_REF" ]]; then
+        log "bgutil provider ref $have_ref != requested $BGUTIL_REF — reconciling."
+        if git -C bgutil-provider fetch --depth 1 origin "refs/tags/$BGUTIL_REF:refs/tags/$BGUTIL_REF" >/dev/null 2>&1 \
+            && git -C bgutil-provider checkout -f "$BGUTIL_REF" >/dev/null 2>&1; then
+            log "bgutil provider switched to $BGUTIL_REF."
+        else
+            warn "Could not switch bgutil-provider to $BGUTIL_REF — keeping the existing checkout."
+        fi
+    else
+        log "bgutil provider already present (bgutil-provider/)."
+    fi
 else
     if [[ -e "bgutil-provider" ]]; then
         warn "bgutil-provider/ exists but is incomplete — re-cloning."
@@ -337,7 +348,7 @@ fi
 # runs as the normal user, so hand ownership back to the real user.
 if [[ "$(id -u)" -eq 0 && -n "${SUDO_USER:-}" ]]; then
     log "Fixing ownership → ${SUDO_USER} (created under sudo)..."
-    chown -R "${SUDO_USER}:${SUDO_USER}" "$PROJECT_DIR" "$DENO_DIR" 2>/dev/null || true
+    chown -R "${REAL_USER}:${REAL_GROUP}" "$PROJECT_DIR" "$DENO_DIR" 2>/dev/null || true
 fi
 
 # ---------------------------------------------------------------------------
@@ -461,6 +472,12 @@ fi
 if [[ ! -f ".env" && -f ".env.example" ]]; then
     cp .env.example .env
     log "Created .env from .env.example. Edit it with your real tokens before starting the bot."
+fi
+if [[ "$(id -u)" -eq 0 && -n "${SUDO_USER:-}" && -f ".env" ]]; then
+    # This runs AFTER the earlier chown block, so the freshly-created .env
+    # would otherwise remain root-owned (all in-chat .env persistence fails).
+    chown "${REAL_USER}:${REAL_GROUP}" .env 2>/dev/null || true
+    chmod 600 .env 2>/dev/null || true
 fi
 
 # ---------------------------------------------------------------------------

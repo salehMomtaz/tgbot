@@ -80,6 +80,7 @@ import random
 import time
 
 import config
+from utils.netscape import parse_cookie_line
 
 logger = logging.getLogger(__name__)
 
@@ -96,10 +97,10 @@ def sessionid_sig(jar_path: str) -> str:
     try:
         with open(jar_path, "r", encoding="utf-8", errors="replace") as f:
             for raw in f:
-                if raw.startswith("#") or not raw.strip():
+                parts = parse_cookie_line(raw)
+                if parts is None:
                     continue
-                parts = raw.rstrip("\n").split("\t")
-                if len(parts) >= 7 and parts[5] == "sessionid" and parts[6]:
+                if parts[5] == "sessionid" and parts[6]:
                     return hashlib.sha256(parts[6].encode()).hexdigest()
     except Exception:
         pass
@@ -724,6 +725,7 @@ async def cold_start_jitter(cl) -> None:
 _public_soft_block_streak: int = 0
 _PUBLIC_SOFT_BLOCK_THRESHOLD = 3    # 3 consecutive JSONDecodeErrors → back off
 _PUBLIC_SOFT_BLOCK_COOLDOWN = 600   # 10 minutes before retrying the public path
+_public_soft_block_until: float = 0.0
 
 
 def record_public_soft_block() -> bool:
@@ -731,9 +733,10 @@ def record_public_soft_block() -> bool:
     has crossed the threshold and the public path should be skipped for a
     cooldown window.
     """
-    global _public_soft_block_streak
+    global _public_soft_block_streak, _public_soft_block_until
     _public_soft_block_streak += 1
-    if _public_soft_block_streak == _PUBLIC_SOFT_BLOCK_THRESHOLD:
+    if _public_soft_block_streak >= _PUBLIC_SOFT_BLOCK_THRESHOLD:
+        _public_soft_block_until = time.time() + _PUBLIC_SOFT_BLOCK_COOLDOWN
         logger.warning(
             f"[IG anti-detect] {PUBLIC_SOFT_BLOCK_STREAK_LABEL} public-web soft "
             f"blocks in a row — skipping public endpoints for "
@@ -758,7 +761,16 @@ def record_public_success() -> None:
 def public_soft_block_active() -> bool:
     """True when the public-web path is in the cooldown window. Callers
     should skip the public call (use a fallback or skip the item)."""
-    return _public_soft_block_streak >= _PUBLIC_SOFT_BLOCK_THRESHOLD
+    global _public_soft_block_streak, _public_soft_block_until
+    if _public_soft_block_streak < _PUBLIC_SOFT_BLOCK_THRESHOLD:
+        return False
+    if time.time() < _public_soft_block_until:
+        return True
+    # Cooldown elapsed: allow a fresh probe instead of blocking forever.
+    logger.info("[IG anti-detect] public-web soft-block cooldown elapsed — retrying.")
+    _public_soft_block_streak = 0
+    _public_soft_block_until = 0.0
+    return False
 
 
 # Backwards-compat name (an early version used PUBLIC_SOFT_BLOCK_STREAK_LABEL

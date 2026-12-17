@@ -14,6 +14,7 @@ import uuid
 from typing import Any
 
 import config
+from utils.netscape import parse_cookie_line
 from utils.shared import DOWNLOAD_CACHE, wait_if_stopped, mark_worker_alive
 from utils.rich_media import send_rich_text
 
@@ -88,10 +89,8 @@ def _x_jar_cookies() -> dict:
         with open(jar, "r", encoding="utf-8", errors="replace") as f:
             for raw in f:
                 line = raw.rstrip("\n")
-                if line.startswith("#") or not line.strip():
-                    continue
-                parts = line.split("\t")
-                if len(parts) < 7:
+                parts = parse_cookie_line(line)
+                if parts is None:
                     continue
                 domain, _i, _p, _s, _e, name, value = parts[:7]
                 if "x.com" in domain or "twitter.com" in domain:
@@ -1190,7 +1189,17 @@ async def _twitter_worker(bot_client, premium_client, chat_id: int, queue) -> No
                     client = _build_x_client(client_uses_proxy)
                     client.set_cookies(fresh)
                     state = _load_state()
-                    state.setdefault("x", {"last_id": "0"})
+                    # A different account means a fresh cursor/peer universe.
+                    # setdefault() was a no-op because "x" always exists, so
+                    # the old account's cursor and linked peers leaked into the
+                    # new account (sequence ids are account-local).
+                    xstate = state.setdefault("x", {})
+                    xstate.update({
+                        "last_id": "0",
+                        "cursors": {},
+                        "peers": {},
+                        "fail_counts": {},
+                    })
                     await _state_save_owned(state, {"x"})
                     try:
                         msgs = await _x_fetch_self_messages(client, conv_id)
@@ -1215,8 +1224,13 @@ async def _twitter_worker(bot_client, premium_client, chat_id: int, queue) -> No
             # cannot; its sequence ids live in the same id space as the legacy
             # DM ids, so the shared cursor dedupes. Fall back to the twikit
             # poll only when the bridge has never produced a file.
+            bridge_inbox = getattr(config, "XCHAT_INBOX", "cache/xchat_inbox.jsonl")
+            bridge_present = (
+                os.path.exists(bridge_inbox)
+                or os.path.exists("cache/xchat_bridge_state.json")
+            )
             bridge_lines = _x_read_inbox(state)
-            if bridge_lines:
+            if bridge_present:
                 # At-least-once: do NOT advance the cursor past a relay that
                 # raised, so the next poll retries it (the old code bumped
                 # unconditionally and silently dropped failed sends). A 3-strike
@@ -1232,6 +1246,11 @@ async def _twitter_worker(bot_client, premium_client, chat_id: int, queue) -> No
 
                 for line in bridge_lines:
                     lid = line.get("_id")
+                    # Sequence ids are per-conversation (both self and peer
+                    # cursors), so failure strikes must be too.  Keying only
+                    # on the numeric id let one conversation's success clear
+                    # another conversation's strikes (or borrow its strikes).
+                    fkey = f"bridge:{line.get('conv') or 'self'}:{lid}"
                     # Refresh the watchdog heartbeat per line: a big backlog now
                     # blocks the worker while each relay actually runs, which can
                     # exceed the 30-min silence threshold on its own.
@@ -1239,7 +1258,7 @@ async def _twitter_worker(bot_client, premium_client, chat_id: int, queue) -> No
                     try:
                         await _x_process_bridge_line(line, client, queue, chat_id,
                                                      bot_client, premium_client, uid, state)
-                        fail_counts.pop(str(lid), None)
+                        fail_counts.pop(fkey, None)
                         _advance(line)
                         # Persist EACH completed relay, not just the batch end.
                         # A backlog can take many minutes; a restart mid-batch
@@ -1250,15 +1269,15 @@ async def _twitter_worker(bot_client, premium_client, chat_id: int, queue) -> No
                         # just completed.
                         await _state_save_owned(state, {"x"})
                     except Exception as e:
-                        n = int(fail_counts.get(str(lid), 0)) + 1
-                        fail_counts[str(lid)] = n
+                        n = int(fail_counts.get(fkey, 0)) + 1
+                        fail_counts[fkey] = n
                         logger.error(f"[DirectForward/X] bridge message {line.get('id')} "
                                      f"failed (attempt {n}): {e}")
                         if n >= 3:
                             logger.warning(f"[DirectForward/X] bridge message {line.get('id')} "
                                            f"failed 3x — skipping to unblock the queue "
                                            f"(cursor advanced).")
-                            fail_counts.pop(str(lid), None)
+                            fail_counts.pop(fkey, None)
                             _advance(line)
                             await _state_save_owned(state, {"x"})
                         else:

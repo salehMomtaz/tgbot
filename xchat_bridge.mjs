@@ -57,8 +57,12 @@ function readJarCookies(path) {
     return out;
   }
   for (const line of text.split("\n")) {
-    if (line.startsWith("#") || !line.trim()) continue;
-    const f = line.split("\t");
+    let work = line.replace(/\r$/, "");
+    // Chrome/Netscape exports mark HttpOnly cookies with "#HttpOnly_" — that
+    // is a real cookie line (auth_token/sessionid), not a comment.
+    if (work.startsWith("#HttpOnly_")) work = work.slice("#HttpOnly_".length);
+    else if (work.startsWith("#") || !work.trim()) continue;
+    const f = work.split("\t");
     if (f.length < 7) continue;
     if (f[0].includes("x.com") || f[0].includes("twitter.com")) out[f[5]] = f[6];
   }
@@ -212,7 +216,13 @@ async function fetchNewMessages(client, convId, since, id) {
         msg = decodeContents(mce[100]);
       }
       const line = canonicalize(msg, seq, thriftStr(ev[6]));
-      if (line) lines.push(line);
+      if (line) {
+        // Keep the real sender so a peer conversation can distinguish the
+        // linked peer's messages from our own outgoing echoes (ev[3] is the
+        // sender id, already used above for v1 per-message key derivation).
+        line._sender = thriftStr(ev[3]) ?? "";
+        lines.push(line);
+      }
     }
     if (!page.has_more || BigInt(oldest) <= BigInt(since)) break;
     before = String(BigInt(oldest) - 1n);
@@ -286,6 +296,7 @@ async function main() {
       // 1) Self-DM conversation (unchanged path).
       const selfFresh = await fetchNewMessages(client, selfConvId, since, client._xchat);
       if (selfFresh.length) {
+        for (const ln of selfFresh) delete ln._sender;
         emitLines(selfFresh);
         since = selfFresh[selfFresh.length - 1].id;
         saveState({ last_seq: since, convs: convCursors });
@@ -330,11 +341,21 @@ async function main() {
           }
           const fresh = await fetchNewMessages(client, cid, convCursors[cid], client._xchat);
           if (fresh.length) {
-            for (const ln of fresh) { ln.sender = String(peerId); ln.conv = cid; }
-            emitLines(fresh);
+            const incoming = [];
+            for (const ln of fresh) {
+              const fromMe = String(ln._sender ?? "") === String(me.id);
+              delete ln._sender;
+              if (fromMe) continue; // skip our own outgoing echoes
+              ln.sender = String(peerId);
+              ln.conv = cid;
+              incoming.push(ln);
+            }
+            if (incoming.length) emitLines(incoming);
             convCursors[cid] = fresh[fresh.length - 1].id;
             saveState({ last_seq: since, convs: convCursors });
-            console.log(`[xchat_bridge] emitted ${fresh.length} message(s) from ${peerId}`);
+            if (incoming.length) {
+              console.log(`[xchat_bridge] emitted ${incoming.length} message(s) from ${peerId}`);
+            }
           }
         }
       } catch (e) {

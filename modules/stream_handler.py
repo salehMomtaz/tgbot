@@ -37,9 +37,12 @@ async def stream_telegram_file(token: str, file_name: str):
         STREAM_CACHE.pop(token, None)
         raise HTTPException(status_code=410, detail="This streaming link has expired (24-hour limit reached).")
     
-    # URL unquote the filename to ensure special characters compare correctly
+    # FastAPI/Starlette already percent-decodes the route parameter once.
+    # Calling unquote() a second time corrupted literal "%20" (or any %HH)
+    # sequences in real filenames; accept the decoded value first and keep a
+    # defensive unquoted comparison for clients that double-encode.
     unquoted_name = urllib.parse.unquote(file_name)
-    if meta["file_name"] != unquoted_name:
+    if meta["file_name"] != file_name and meta["file_name"] != unquoted_name:
         raise HTTPException(status_code=400, detail="Filename mismatch for security token.")
 
     if not tg_client:
@@ -72,7 +75,7 @@ async def stream_telegram_file(token: str, file_name: str):
 
     # Set precise headers to make browser download managers recognize the file size
     headers = {
-        "Content-Disposition": f'attachment; filename="{urllib.parse.quote(file_name)}"',
+        "Content-Disposition": f'attachment; filename="{urllib.parse.quote(meta["file_name"], safe="")}"',
         "Content-Length": str(meta["file_size"]),
         "Accept-Ranges": "none",  # Seek-ranges are disabled for simple MTProto streaming
     }

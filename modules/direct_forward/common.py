@@ -175,10 +175,25 @@ def _compose_caption(header_lines: list[str], body: str) -> tuple[str, list[str]
     header = "\n".join(line for line in header_lines if line)
     body = (body or "").strip()
     if not body:
+        if len(header) > TELEGRAM_CAPTION_LIMIT:
+            # A long URL can make the relay header itself exceed Telegram's
+            # 1024-char media caption limit. Truncate the caption to the last
+            # complete line that fits and send the full header as follow-up.
+            short = header[:TELEGRAM_CAPTION_LIMIT - 1]
+            cut = short.rfind("\n")
+            if cut > TELEGRAM_CAPTION_LIMIT // 2:
+                short = short[:cut]
+            return short + "…", [header]
         return header, []
     full = f"{body}\n\n{header}" if header else body
     if len(full) <= TELEGRAM_CAPTION_LIMIT:
         return full, []
+    if len(header) > TELEGRAM_CAPTION_LIMIT:
+        short = header[:TELEGRAM_CAPTION_LIMIT - 1]
+        cut = short.rfind("\n")
+        if cut > TELEGRAM_CAPTION_LIMIT // 2:
+            short = short[:cut]
+        return short + "…", [f"{body}\n\n{header}" if header else body]
     return header, [f"{body}\n\n{header}" if header else body]
 
 

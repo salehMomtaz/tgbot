@@ -6,16 +6,30 @@ Mirrors the original utils/downloader.py functions exactly.
 
 import re
 import time
+import urllib.parse
 import requests
 import config
 
 
+def host_matches(url: str, domains: tuple[str, ...] | list[str]) -> bool:
+    """True when *url*'s hostname equals or is a subdomain of one of *domains*.
+
+    Plain substring checks are not safe: ``notinstagram.com`` contains
+    ``instagram.com`` and ``netflix.com`` contains ``x.com``.  Cookie-jar
+    selection/diagnostics and platform routing must compare hostnames.
+    """
+    try:
+        host = (urllib.parse.urlparse(url or "").hostname or "").lower().rstrip(".")
+    except Exception:
+        return False
+    if not host:
+        return False
+    return any(host == d or host.endswith("." + d) for d in domains)
+
+
 def _is_youtube(url: str) -> bool:
     """Return True if *url* is a YouTube video."""
-    if not url:
-        return False
-    lower = url.lower()
-    return "youtube.com" in lower or "youtu.be" in lower
+    return host_matches(url, ("youtube.com", "youtu.be"))
 
 
 # TikTok embed URL workaround (yt-dlp issue #17403)

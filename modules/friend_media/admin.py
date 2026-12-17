@@ -275,13 +275,18 @@ async def _add_friend_from_user(u):
 
 
 async def fm_callback_dispatch(client, callback_query):
-    from modules.admin.state import USER_STATES
+    from modules.admin.state import USER_STATES, ACTIVE_PROMPTS
     data = callback_query.data
     user_id = callback_query.from_user.id
 
     if user_id != config.SYSTEM_CREATOR_ID:
         await callback_query.answer("Access Denied.", show_alert=True)
         return
+    # Any button in the Friend Media console is navigation/cancel, never a
+    # continuation of a free-form text prompt. Clear the stale prompt state
+    # first so a cancelled prompt cannot capture a later casual message.
+    USER_STATES.pop(user_id, None)
+    ACTIVE_PROMPTS.pop(user_id, None)
 
     # ---- Menu navigation ----
     if data == "fm_noop":

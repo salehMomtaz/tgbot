@@ -47,6 +47,7 @@ import threading
 import time
 
 import config
+from utils.netscape import parse_cookie_line
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +60,10 @@ LATCH_PATH = os.path.join("cache", "ig_session_dead.json")
 _BOOTSTRAP_LOCK = threading.RLock()
 
 # Serializes latch reads/writes between asyncio executor threads.
-_LATCH_LOCK = threading.Lock()
+# RLock: mark_dead() holds this lock while calling read_latch(), which may
+# clear a stale latch (clear() takes the same lock) after the operator
+# uploaded a fresh sessionid. A plain Lock self-deadlocked the event loop.
+_LATCH_LOCK = threading.RLock()
 
 
 class IGSessionDead(RuntimeError):
@@ -86,10 +90,10 @@ def jar_sessionid(jar_path: str | None = None) -> str | None:
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as f:
             for raw in f:
-                if raw.startswith("#") or not raw.strip():
+                parts = parse_cookie_line(raw)
+                if parts is None:
                     continue
-                parts = raw.rstrip("\n").split("\t")
-                if len(parts) >= 7 and parts[5] == "sessionid" and parts[6]:
+                if parts[5] == "sessionid" and parts[6]:
                     return parts[6]
     except Exception:
         pass
@@ -110,10 +114,10 @@ def _cookie_value(path: str, name: str) -> str | None:
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as f:
             for raw in f:
-                if raw.startswith("#") or not raw.strip():
+                parts = parse_cookie_line(raw)
+                if parts is None:
                     continue
-                parts = raw.rstrip("\n").split("\t")
-                if len(parts) >= 7 and parts[5] == name and parts[6]:
+                if parts[5] == name and parts[6]:
                     return parts[6]
     except Exception:
         pass

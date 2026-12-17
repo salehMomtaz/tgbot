@@ -25,6 +25,7 @@ import config
 from utils import cookie_history
 from utils import cookie_manager
 from utils import ig_session_guard
+from utils.netscape import parse_cookie_line
 
 logger = logging.getLogger(__name__)
 
@@ -74,17 +75,12 @@ def _parse_netscape_to_playwright(path: str) -> List[dict]:
         with open(path, "r", encoding="utf-8", errors="replace") as f:
             for raw in f:
                 line = raw.strip()
-                if not line or line.startswith("#"):
-                    continue
                 # Netscape: domain, flag, path, secure, expiration, name, value
                 # HttpOnly is encoded as "#HttpOnly_.domain" prefix on domain
-                http_only = False
-                if line.startswith("#HttpOnly_"):
-                    http_only = True
-                    line = line[len("#HttpOnly_"):]
-                parts = line.split("\t")
-                if len(parts) < 7:
+                parts = parse_cookie_line(line)
+                if parts is None:
                     continue
+                http_only = line.startswith("#HttpOnly_")
                 domain, _, c_path, secure, exp, name, value = parts[:7]
                 try:
                     exp_int = int(exp)

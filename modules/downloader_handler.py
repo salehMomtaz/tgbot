@@ -61,7 +61,7 @@ def is_social_media_link(url: str) -> bool:
     except Exception:
         # Fallback: if yt-dlp import or compilation fails, preserve the
         # previous hardcoded allowlist rather than breaking all downloads.
-        url_lower = (url or "").lower()
+        host = (urllib.parse.urlparse(url or "").hostname or "").lower()
         social_domains = [
             "youtube.com", "youtu.be", "instagram.com", "tiktok.com", "twitter.com", "x.com",
             "soundcloud.com", "snd.sc", "dailymotion.com", "dai.ly", "vimeo.com",
@@ -69,7 +69,7 @@ def is_social_media_link(url: str) -> bool:
             "bandcamp.com", "mixcloud.com", "rutube.ru", "ok.ru", "vk.com",
             "tumblr.com", "streamable.com",
         ]
-        return any(domain in url_lower for domain in social_domains)
+        return any(host == domain or host.endswith("." + domain) for domain in social_domains)
 
 
 # Metadata fetches (format extraction / playlist reading) run IMMEDIATELY and
@@ -169,7 +169,8 @@ async def deliver_instagram_post(message: Message, status: RichStream, url: str,
     The native client is the SAME authenticated client the DM worker uses; the
     Telegram path never builds its own IG client and never touches the IG jar.
     """
-    if "instagram.com" not in (url or "").lower():
+    from utils.downloader.url_normalize import host_matches
+    if not host_matches(url, ("instagram.com",)):
         return False
 
     try:
@@ -526,6 +527,13 @@ def register_downloader_handlers(app: Client, premium_app: Client = None):
                 return
         except Exception:
             pass
+
+        # The SSRF gate applies to EVERY routed URL, not just the direct-file
+        # branch: an unanchored extractor match could otherwise send a local
+        # URL through yt-dlp (which would use its generic extractor).
+        if await _is_ssrf_target(url):
+            await message.reply_text("🚫 Refusing to fetch a local/private network address.")
+            return
 
         # subscription gate (quota + channel force-join) — when ON, this is the source of truth for free tier
         _sub_enabled = False
@@ -1105,11 +1113,10 @@ async def _is_ssrf_target(url: str) -> bool:
         except Exception:
             return True  # unresolvable host — refuse rather than guess
         ips = [ipaddress.ip_address(info[4][0]) for info in infos]
-    return any(
-        ip.is_private or ip.is_loopback or ip.is_link_local
-        or ip.is_multicast or ip.is_reserved or ip.is_unspecified
-        for ip in ips
-    )
+    # ``not ip.is_global`` also covers CGNAT/Tailscale-style 100.64.0.0/10,
+    # documentation/special-use ranges and IPv4-mapped private addresses that
+    # the older hand-maintained flag list missed.
+    return any(not ip.is_global for ip in ips)
 
 
 async def download_direct_file(url: str, cache_id: str, progress_fn) -> str:
@@ -1126,11 +1133,32 @@ async def download_direct_file(url: str, cache_id: str, progress_fn) -> str:
     out_path = f"{task_dir}/{file_name}"
 
     async with aiohttp.ClientSession() as session:
-        async with session.get(url, timeout=1800, allow_redirects=True) as response:
-            # Redirected targets must pass the same SSRF gate as the original
-            # URL (http://evil -> http://127.0.0.1:4417 must be refused).
-            if str(response.url) != url and await _is_ssrf_target(str(response.url)):
-                raise RuntimeError("Refusing redirected local/private target.")
+        response = None
+        try:
+            current_url = url
+            # Follow redirects manually: validating only response.url after
+            # allow_redirects=True is too late — the internal GET already ran.
+            for _hop in range(6):
+                response = await session.get(
+                    current_url, timeout=1800, allow_redirects=False,
+                )
+                if response.status not in (301, 302, 303, 307, 308):
+                    break
+                location = response.headers.get("Location")
+                response.release()
+                response = None
+                if not location:
+                    raise RuntimeError("Redirect without a Location header")
+                current_url = urllib.parse.urljoin(current_url, location)
+                parsed_redirect = urllib.parse.urlparse(current_url)
+                if parsed_redirect.scheme not in ("http", "https"):
+                    raise RuntimeError("Refusing redirect to a non-http(s) scheme.")
+                if await _is_ssrf_target(current_url):
+                    raise RuntimeError("Refusing redirected local/private target.")
+            else:
+                raise RuntimeError("Too many redirects")
+            if response is None:
+                raise RuntimeError("Download request did not return a response")
             if response.status != 200:
                 raise RuntimeError(f"Server returned error {response.status}")
 
@@ -1150,6 +1178,9 @@ async def download_direct_file(url: str, cache_id: str, progress_fn) -> str:
                     downloaded += len(chunk)
                     if progress_fn:
                         await progress_fn(downloaded, total_size)
+        finally:
+            if response is not None:
+                response.release()
 
     if total_size <= 0:
         # Size was unknown up front — verify after the fact so an oversized

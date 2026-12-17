@@ -53,7 +53,7 @@ class PotProviderManager:
             fallback = Path(os.path.expanduser("~/.deno/bin/deno"))
             if fallback.exists():
                 self.deno_bin = str(fallback)
-        self.provider_ref = provider_ref or getattr(config, "YTDLP_POT_PROVIDER_REF", "1.3.1")
+        self.provider_ref = provider_ref or getattr(config, "YTDLP_POT_PROVIDER_REF", "2.0.2")
         self.main_ts = self.provider_path / "src" / "main.ts"
         self.node_modules = self.provider_path / "node_modules"
         self.proc: asyncio.subprocess.Process | None = None
@@ -62,6 +62,10 @@ class PotProviderManager:
         self._stdout_task: asyncio.Task | None = None
         self._stderr_task: asyncio.Task | None = None
         self._running = False
+        # Manual admin pause is different from an internal restart: the
+        # supervisor stays alive (so "Start Provider" resumes it) but must not
+        # auto-restart while the operator intentionally stopped it.
+        self._paused = False
 
     # ------------------------------------------------------------------
     # Deno / install helpers
@@ -229,8 +233,10 @@ class PotProviderManager:
             await asyncio.sleep(0.5)
             if self.proc.returncode is not None:
                 self._set_available(False)
+                rc = self.proc.returncode
+                await self.stop()
                 raise RuntimeError(
-                    f"PO-token provider exited early with code {self.proc.returncode}"
+                    f"PO-token provider exited early with code {rc}"
                 )
             try:
                 if await self._ping():
@@ -243,6 +249,7 @@ class PotProviderManager:
                 pass
 
         self._set_available(False)
+        await self.stop()
         raise RuntimeError("PO-token provider did not become healthy within 30 seconds")
 
     def _set_available(self, flag: bool) -> None:
@@ -282,45 +289,58 @@ class PotProviderManager:
             self._stderr_task = None
             logger.info("[POT] Provider stopped cleanly")
 
+    async def pause(self) -> None:
+        """Explicit admin stop: keep the health supervisor alive but idle."""
+        self._paused = True
+        await self.stop()
+
+    async def resume(self) -> None:
+        """Undo :meth:`pause` and start the provider now."""
+        self._paused = False
+        await self.start()
+
     # ------------------------------------------------------------------
     # Health monitoring
     # ------------------------------------------------------------------
     async def _ping(self) -> bool:
-        reader, writer = await asyncio.open_connection("127.0.0.1", self.port)
-        try:
-            request = (
-                f"GET /ping HTTP/1.1\r\n"
-                f"Host: 127.0.0.1:{self.port}\r\n"
-                f"Connection: close\r\n\r\n"
-            )
-            writer.write(request.encode())
-            await writer.drain()
-
-            response = b""
-            while True:
-                chunk = await reader.read(4096)
-                if not chunk:
-                    break
-                response += chunk
-
-            if b"200 OK" not in response:
-                return False
-            body = response.split(b"\r\n\r\n", 1)[-1]
-            data = json.loads(body.decode("utf-8", errors="replace"))
-            return isinstance(data.get("server_uptime"), (int, float))
-        finally:
-            writer.close()
+        # A server that accepts TCP but never answers must not hang start()
+        # or the 30s health loop forever.
+        async with asyncio.timeout(5):
+            reader, writer = await asyncio.open_connection("127.0.0.1", self.port)
             try:
-                await writer.wait_closed()
-            except Exception:
-                pass
+                request = (
+                    f"GET /ping HTTP/1.1\r\n"
+                    f"Host: 127.0.0.1:{self.port}\r\n"
+                    f"Connection: close\r\n\r\n"
+                )
+                writer.write(request.encode())
+                await writer.drain()
+
+                response = b""
+                while True:
+                    chunk = await reader.read(4096)
+                    if not chunk:
+                        break
+                    response += chunk
+
+                if b"200 OK" not in response:
+                    return False
+                body = response.split(b"\r\n\r\n", 1)[-1]
+                data = json.loads(body.decode("utf-8", errors="replace"))
+                return isinstance(data.get("server_uptime"), (int, float))
+            finally:
+                writer.close()
+                try:
+                    await writer.wait_closed()
+                except Exception:
+                    pass
 
     async def health_check_loop(self) -> None:
         """Run forever while the bot is up; restart the provider if it dies."""
-        while self._running:
+        while True:
             await asyncio.sleep(30)
-            if not self._running:
-                break
+            if self._paused:
+                continue
 
             if self.proc is None or self.proc.returncode is not None:
                 rc = getattr(self.proc, "returncode", None) if self.proc else None
@@ -354,6 +374,8 @@ class PotProviderManager:
             backoff = min(60, 5 * (2 ** (self._consecutive_failures - 1)))
             logger.info(f"[POT] Restarting provider in {backoff}s...")
             await asyncio.sleep(backoff)
+            if self._paused:
+                continue
 
             try:
                 await self.start()

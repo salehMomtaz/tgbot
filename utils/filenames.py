@@ -236,8 +236,9 @@ def sanitize_filename(
 
     stem = stem.strip().strip(" ._")
 
-    # Windows device names are unopenable under every extension.
-    if stem and stem.upper() in _WINDOWS_RESERVED:
+    # Windows reserves the portion before the FIRST dot ("NUL.tar.gz" and
+    # "CON.foo.bar" are device names too, not just "NUL.txt").
+    if stem and stem.split(".", 1)[0].strip().upper() in _WINDOWS_RESERVED:
         stem = f"{_REPLACEMENT}{stem}"
 
     if not stem:

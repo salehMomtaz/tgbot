@@ -54,7 +54,9 @@ parse_env() {
 
 # --- applicability gate -----------------------------------------------------
 bridge_should_run() {
-    [[ "${X_DIRECT_ENABLED:-false}" == "true" ]] || return 1
+    local enabled_lc
+    enabled_lc="$(printf '%s' "${X_DIRECT_ENABLED:-false}" | tr '[:upper:]' '[:lower:]')"
+    [[ "$enabled_lc" == "true" || "$enabled_lc" == "1" || "$enabled_lc" == "yes" ]] || return 1
     [[ -n "${XCHAT_PIN:-}" ]] || return 1
     [[ -f "cookies/twitter/xcookies.txt" ]] || return 1
     return 0

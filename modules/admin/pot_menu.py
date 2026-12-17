@@ -63,7 +63,7 @@ async def _handle_pot_action(client, callback_query: CallbackQuery, action: str)
             return
         try:
             manager = manager or PotProviderManager()
-            await manager.start()
+            await manager.resume()
             shared.pot_manager_instance = manager
             shared.POT_AVAILABLE = True
             text = (
@@ -90,7 +90,7 @@ async def _handle_pot_action(client, callback_query: CallbackQuery, action: str)
         await callback_query.answer("Stopping provider...")
         manager = getattr(shared, "pot_manager_instance", None)
         if manager:
-            await manager.stop()
+            await manager.pause()
         shared.POT_AVAILABLE = False
         try:
             await callback_query.message.edit_text(

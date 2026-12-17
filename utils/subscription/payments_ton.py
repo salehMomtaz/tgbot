@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import logging
 import json
+import base64
 import urllib.request
 import urllib.parse
 
@@ -36,6 +37,25 @@ def _get_ton_config():
     return addr, key
 
 TON_ADDRESS, TON_API_KEY = _get_ton_config()
+
+
+def _decode_ton_text(value: object) -> str:
+    """Decode toncenter's msg.dataText ``text`` (base64) or plain text memo."""
+    if not isinstance(value, str):
+        return ""
+    text = value.strip()
+    if not text:
+        return ""
+    if text.startswith("base64:"):
+        text = text[len("base64:"):]
+    try:
+        decoded = base64.b64decode(text, validate=True).decode("utf-8")
+        if decoded.isprintable():
+            return decoded.strip()
+    except Exception:
+        pass
+    return text
+
 
 def _ton_api_get_transactions(limit: int = 20) -> list:
     if not TON_ADDRESS:
@@ -102,21 +122,26 @@ def verify_ton_payment(user_id: int, tier: str) -> tuple[bool, str]:
         msg_data = in_msg.get("msg_data", {})
         text = ""
         if isinstance(msg_data, dict):
-            text = msg_data.get("text", "") or ""
+            # toncenter v2 returns comment text as BASE64 in
+            # {"@type": "msg.dataText", "text": "<base64>"}; treating it as
+            # plaintext meant a valid memo never matched its user id.
+            text = _decode_ton_text(msg_data.get("text", ""))
             # body may be base64
             if not text and "body" in msg_data:
-                try:
-                    import base64
-                    text = base64.b64decode(msg_data["body"]).decode(errors="ignore")
-                except Exception:
-                    pass
+                text = _decode_ton_text(msg_data["body"])
         # Fallback: raw message field
         if not text:
             text = in_msg.get("message", "") or in_msg.get("comment", "") or ""
-        text = str(text).strip()
+        text = _decode_ton_text(str(text))
         # memo should be user_id digits
         if text == str(user_id):
-            # mark used
+            # The transaction list was fetched over the network (up to 15s).
+            # Re-read before marking used so a concurrent quota/subscription
+            # write is not overwritten by this pre-network snapshot.
+            db = load_database()
+            used_now = set(db.get("sub_used_tx", []))
+            if tx_id in used_now:
+                continue
             db.setdefault("sub_used_tx", []).append(tx_id)
             save_database(db)
             set_subscription(user_id, tier, duration_days=t["duration_days"], granted_by="ton", price_stars=0, tx=tx_id)

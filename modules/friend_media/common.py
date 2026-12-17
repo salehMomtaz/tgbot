@@ -312,6 +312,13 @@ async def _safe_deliver_raw(client, dest, path, kind, caption=None):
         return False
     if dest == "logchannel":
         return await _deliver_via_logchannel(client, path, kind, caption)
+    # "saved"/"me" means the connected USER account's Saved Messages and a
+    # numeric destination is a chat that account owns. A bot sending there
+    # would target the bot's own chat (or fail silently), so use the user
+    # account — the same one that has permission to read the archive.
+    user = user_client()
+    if user is not None:
+        client = user
     delay = int(getattr(config, "FRIEND_MEDIA_SEND_DELAY", 1) or 1)
     try:
         from pyrogram.errors import FloodWait

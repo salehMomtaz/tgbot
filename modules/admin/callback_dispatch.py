@@ -40,7 +40,7 @@ from .premium_gen import (
     _premium_gen_pad_text,
     _finish_premium_gen,
 )
-from .cookies import COOKIE_MAP
+from .cookies import COOKIE_MAP, backup_path_for
 from .cookie_test import _test_cookie_jar
 from .pot_menu import _handle_pot_action
 from modules import direct_forward
@@ -493,6 +493,9 @@ async def _admin_callback_dispatch(client: Client, callback_query: CallbackQuery
         await callback_query.answer()
 
     elif data.startswith("admin_cookie_select:"):
+        # Selecting/cancelling a cookie profile leaves any prior upload prompt.
+        USER_STATES.pop(user_id, None)
+        ACTIVE_PROMPTS.pop(user_id, None)
         cookie_key = data.split(":")[1]
         file_path = COOKIE_MAP.get(cookie_key)
         status_line = ""
@@ -568,7 +571,7 @@ async def _admin_callback_dispatch(client: Client, callback_query: CallbackQuery
 
         elif action == "restore":
             await callback_query.answer("Restoring from backup...")
-            backup_path = getattr(config, "YT_COOKIES_BACKUP", "ytcookies.backup")
+            backup_path = backup_path_for(file_path)
             if not os.path.exists(backup_path) or os.path.getsize(backup_path) == 0:
                 await callback_query.message.edit_text(
                     f"⚠️ No backup found for `{cookie_key}.txt`.",
@@ -577,11 +580,13 @@ async def _admin_callback_dispatch(client: Client, callback_query: CallbackQuery
                 return
             try:
                 from utils.downloader import _purge_cookie_snapshots
-                if os.path.exists(file_path):
-                    os.chmod(file_path, 0o644)
-                shutil.copy(backup_path, file_path)
-                os.chmod(file_path, 0o444)
-                _purge_cookie_snapshots(file_path)
+                from utils import cookie_manager
+                with cookie_manager._LOCK:
+                    if os.path.exists(file_path):
+                        os.chmod(file_path, 0o644)
+                    shutil.copy(backup_path, file_path)
+                    os.chmod(file_path, 0o444)
+                    _purge_cookie_snapshots(file_path)
                 from utils import cookie_history
                 cookie_history.record(file_path, "restore", actor="admin",
                                       note=f"restored from {backup_path}")
@@ -598,7 +603,7 @@ async def _admin_callback_dispatch(client: Client, callback_query: CallbackQuery
 
         elif action == "savebackup":
             await callback_query.answer("Saving backup...")
-            backup_path = getattr(config, "YT_COOKIES_BACKUP", "ytcookies.backup")
+            backup_path = backup_path_for(file_path)
             if not os.path.exists(file_path) or os.path.getsize(file_path) == 0:
                 await callback_query.message.edit_text(
                     f"⚠️ `{cookie_key}.txt` is empty. Nothing to back up.",
@@ -606,13 +611,13 @@ async def _admin_callback_dispatch(client: Client, callback_query: CallbackQuery
                 )
                 return
             try:
-                from utils.downloader import _purge_cookie_snapshots
-                if os.path.exists(backup_path):
-                    os.chmod(backup_path, 0o644)
-                # Source jar is read-only; shutil.copy only reads it, which is fine.
-                shutil.copy(file_path, backup_path)
-                os.chmod(backup_path, 0o444)
-                _purge_cookie_snapshots(file_path)
+                from utils import cookie_manager
+                with cookie_manager._LOCK:
+                    if os.path.exists(backup_path):
+                        os.chmod(backup_path, 0o644)
+                    # Source jar is read-only; shutil.copy only reads it, which is fine.
+                    shutil.copy(file_path, backup_path)
+                    os.chmod(backup_path, 0o444)
                 await callback_query.message.edit_text(
                     f"✅ Saved `{cookie_key}.txt` as protected backup `{backup_path}` (read-only).",
                     reply_markup=get_cookie_action_keyboard(cookie_key)

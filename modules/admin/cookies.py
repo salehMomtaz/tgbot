@@ -10,6 +10,7 @@ import logging
 import config
 from utils import cookie_manager
 from utils import cookie_history
+from utils.netscape import parse_cookie_line
 
 logger = logging.getLogger(__name__)
 
@@ -32,15 +33,29 @@ def _has_real_cookie_line(content: str) -> bool:
     """
     for raw in content.splitlines():
         line = raw.rstrip("\n").rstrip("\r")
-        if not line or line.startswith("#"):
+        if parse_cookie_line(line) is None:
             continue
-        if len(line.split("\t")) >= 7:
-            return True
+        return True
     return False
+
+
+def backup_path_for(file_path: str) -> str:
+    """Return the per-jar protected backup path (never the shared YT path)."""
+    if file_path == config.YT_COOKIES:
+        return getattr(config, "YT_COOKIES_BACKUP", f"{file_path}.backup")
+    return f"{file_path}.backup"
 
 
 def _write_cookie_jar(cookie_key: str, file_path: str, content: str,
                       actor: str = "admin_upload") -> None:
+    # Same RLock as every yt-dlp merge/overlay. Without it an in-flight writer
+    # that read the old jar can replace the fresh upload with the dead session.
+    with cookie_manager._LOCK:
+        _write_cookie_jar_locked(cookie_key, file_path, content, actor)
+
+
+def _write_cookie_jar_locked(cookie_key: str, file_path: str, content: str,
+                             actor: str = "admin_upload") -> None:
     """Validate and atomically write a cookie jar, keeping primary jars read-only.
 
     Defense in depth so the live jar can never be corrupted:

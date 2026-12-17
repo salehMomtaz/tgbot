@@ -311,7 +311,10 @@ async def archive_telegram_profile_photos(user, key, friend, full=None,
                                        friend=friend)
         except Exception as e:
             logger.warning(f"[FriendMedia:tg] photo {label_idx} for {key} failed: {e}")
-        if pid:
+        # Only remember a photo as delivered when delivery actually succeeded.
+        # Marking it seen on failure made a transient FloodWait/network error
+        # lose that profile photo permanently.
+        if pid and ok:
             _add_seen(friend, "seen_photo_ids", [pid])
         if ok:
             delivered += 1

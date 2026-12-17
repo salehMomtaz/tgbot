@@ -15,6 +15,7 @@ import config
 from utils import cookie_history
 from utils import ig_anti_detect
 from utils import ig_session_guard
+from utils.netscape import parse_cookie_line
 from utils.shared import wait_if_stopped, mark_worker_alive
 
 from .state import (
@@ -500,10 +501,10 @@ def _ig_sessionid_from_jar() -> str | None:
     try:
         with open(jar, "r", encoding="utf-8", errors="replace") as f:
             for raw in f:
-                if raw.startswith("#") or not raw.strip():
+                parts = parse_cookie_line(raw)
+                if parts is None:
                     continue
-                parts = raw.rstrip("\n").split("\t")
-                if len(parts) >= 7 and parts[5] == "sessionid" and parts[6]:
+                if parts[5] == "sessionid" and parts[6]:
                     return parts[6]
         logger.warning(f"[DirectForward/IG] cookie jar {jar!r} has NO sessionid line.")
     except Exception as e:
@@ -908,7 +909,11 @@ async def _ig_wait_for_fresh_jar(cl, loop) -> None:
                 return
             except Exception as e:
                 logger.error(f"[DirectForward/IG] fresh login failed: {e} — continuing to wait.")
-                last_sig = sig
+                # Only a REJECTED session burns this sessionid gate. A network
+                # timeout / 5xx blip must not strand a freshly uploaded jar
+                # forever waiting for yet another upload.
+                if ig_session_guard.read_latch() is not None:
+                    last_sig = sig
 
 
 async def _instagram_worker(bot_client, premium_client, chat_id: int, queue) -> None:
@@ -1324,8 +1329,6 @@ async def _instagram_worker(bot_client, premium_client, chat_id: int, queue) -> 
                     act_now = _activity_stamp(th)
                     if act_now and activity.get(act_key) == act_now and not pairing_active:
                         continue
-                    activity[act_key] = act_now
-                    state_dirty = True
 
                     # --- gap-aware fetch: paginate until we have all items after last_seen ---
                     # Previously we fetched only 25 items; a week-long outage could leave dozens
@@ -1378,6 +1381,10 @@ async def _instagram_worker(bot_client, premium_client, chat_id: int, queue) -> 
                                       f"{str(all_items[0].get('text') or '')[:60]!r})")
                         logger.info(f"[DirectForward/IG] self-DM primed at item "
                                     f"{state['ig']['self_last_id']} — backlog skipped{latest}")
+                        # The thread is fully processed (nothing delivered by
+                        # design on first sighting) — safe to remember its stamp.
+                        activity[act_key] = act_now
+                        state_dirty = True
                         continue
                     new_msgs = []
                     for m in all_items:
@@ -1397,6 +1404,7 @@ async def _instagram_worker(bot_client, premium_client, chat_id: int, queue) -> 
                     if pair:
                         pair_username = pair.get("username", "")
 
+                    item_failed = False
                     for m in new_msgs:
                         # A long gap-fetch backfill can run 30+ min; refresh the
                         # watchdog heartbeat per item so it isn't mistaken for a
@@ -1458,6 +1466,7 @@ async def _instagram_worker(bot_client, premium_client, chat_id: int, queue) -> 
                         except Exception as e:
                             logger.error(f"[DirectForward/IG] item {m.get('item_id', '?')} failed: {e}")
                             success = False
+                            item_failed = True
                         # Precise cursor: only advance on success. A failed item stays
                         # behind the cursor so the next poll retries it (at-least-once).
                         # The missed batch from the recent stale-cookie stall will thus be
@@ -1476,6 +1485,10 @@ async def _instagram_worker(bot_client, premium_client, chat_id: int, queue) -> 
                         else:
                             # Don't bump — leave cursor at previous value so this item is retried
                             logger.warning(f"[DirectForward/IG] cursor NOT advanced for failed item {m.get('item_id')} — will retry")
+                            # Items are processed oldest→newest.  Continuing past
+                            # a failed item would let a later success advance the
+                            # cursor beyond it, permanently skipping it.
+                            break
 
                     if cap_hit:
                         logger.warning(
@@ -1483,6 +1496,15 @@ async def _instagram_worker(bot_client, premium_client, chat_id: int, queue) -> 
                             f"delivered item(s) this run — the rest of this thread's "
                             f"backlog stays behind the cursor and resumes on later polls.")
                         break
+
+                    # The activity watermark is the ONLY thing that suppresses
+                    # the next thread fetch.  Advance it only after every item
+                    # was consumed (or a clean no-op); a failed item or the
+                    # backfill cap must leave the thread eligible for retry on
+                    # the next poll.
+                    if not item_failed and not cap_hit:
+                        activity[act_key] = act_now
+                        state_dirty = True
 
                 if state_dirty:
                     await _state_save_owned(state, {"ig"})

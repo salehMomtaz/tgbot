@@ -15,6 +15,7 @@ import string
 import time
 
 import config
+from utils.netscape import parse_cookie_line
 from utils.shared import wait_if_stopped, mark_worker_alive
 
 from .state import (
@@ -159,10 +160,10 @@ def _tt_jar_cookies() -> dict[str, str]:
     try:
         with open(jar, "r", encoding="utf-8", errors="replace") as f:
             for raw in f:
-                if raw.startswith("#") or not raw.strip():
+                parts = parse_cookie_line(raw)
+                if parts is None:
                     continue
-                parts = raw.rstrip("\n").split("\t")
-                if len(parts) >= 7 and parts[5] and parts[6]:
+                if parts[5] and parts[6]:
                     cookies[parts[5]] = parts[6]
     except Exception:
         pass

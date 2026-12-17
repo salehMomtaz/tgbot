@@ -15,6 +15,7 @@ from utils.propagation import stop
 
 import config
 from utils.gate import is_authorized
+from utils.subscription.access import can_use_extras
 from utils.shared import queue, RUNTIME_SETTINGS
 from utils.uploader_handler import process_split_and_upload
 from modules.github.api import fetch_github_api, get_github_headers
@@ -206,7 +207,8 @@ def register_github_handlers(app: Client, premium_app: Client | None = None):
     # ---- link interceptors (group 0, before downloader) ----
     @app.on_message(filters.text & filters.private & filters.create(lambda _, __, m: REPO_REGEX.match((m.text or "").strip().split("|")[0].strip()) is not None), group=0)
     async def github_repo_link_handler(client: Client, message: Message):
-        if not is_authorized(message.from_user.id):
+        if not await can_use_extras(client, message.from_user.id):
+            stop(message)
             return
         text = message.text.strip().split("|")[0].strip()
         m = REPO_REGEX.match(text)
@@ -224,7 +226,8 @@ def register_github_handlers(app: Client, premium_app: Client | None = None):
         stop(message)
     @app.on_message(filters.text & filters.private & filters.create(lambda _, __, m: SUB_REGEX.match((m.text or "").strip()) is not None), group=0)
     async def github_sub_link_handler(client: Client, message: Message):
-        if not is_authorized(message.from_user.id):
+        if not await can_use_extras(client, message.from_user.id):
+            stop(message)
             return
         m = SUB_REGEX.match(message.text.strip())
         if not m:
@@ -252,7 +255,7 @@ def register_github_handlers(app: Client, premium_app: Client | None = None):
         stop(message)
     @app.on_message(filters.text & filters.private & filters.create(lambda _, __, m: GIST_REGEX.match((m.text or "").strip()) is not None), group=0)
     async def github_gist_link_handler(client: Client, message: Message):
-        if not is_authorized(message.from_user.id):
+        if not await can_use_extras(client, message.from_user.id):
             stop(message)
             return
         m = GIST_REGEX.match(message.text.strip())
@@ -319,7 +322,7 @@ def register_github_handlers(app: Client, premium_app: Client | None = None):
     # ---- commands (group 0) ----
     @app.on_message(filters.command("search") & filters.private, group=0)
     async def github_search_handler(client: Client, message: Message):
-        if not is_authorized(message.from_user.id):
+        if not await can_use_extras(client, message.from_user.id):
             # Strangers stay invisible to extras: no reply (avoids oracle),
             # no fall-through (avoids the downloader grabbing "/search ...").
             stop(message)
@@ -347,7 +350,7 @@ def register_github_handlers(app: Client, premium_app: Client | None = None):
         stop(message)
     @app.on_message(filters.command("user") & filters.private, group=0)
     async def github_user_handler(client: Client, message: Message):
-        if not is_authorized(message.from_user.id):
+        if not await can_use_extras(client, message.from_user.id):
             stop(message)
             return
         parts = message.text.split(None, 1)
@@ -373,7 +376,7 @@ def register_github_handlers(app: Client, premium_app: Client | None = None):
         stop(message)
     @app.on_message(filters.command("trend") & filters.private, group=0)
     async def github_trend_handler(client: Client, message: Message):
-        if not is_authorized(message.from_user.id):
+        if not await can_use_extras(client, message.from_user.id):
             stop(message)
             return
         status = await message.reply_text("🔍 Fetching weekly trending...")

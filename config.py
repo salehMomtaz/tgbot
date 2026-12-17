@@ -98,7 +98,7 @@ YTDLP_POT_ENABLED = os.getenv("YTDLP_POT_ENABLED", "true").lower() in ("true", "
 YTDLP_POT_PORT = get_env_int("YTDLP_POT_PORT", 4416)
 YTDLP_POT_PROVIDER_PATH = os.getenv("YTDLP_POT_PROVIDER_PATH", "bgutil-provider/server")
 # bgutil git ref to clone (pinned for reproducible deploys; bump deliberately).
-YTDLP_POT_PROVIDER_REF = os.getenv("YTDLP_POT_PROVIDER_REF", "1.3.1")
+YTDLP_POT_PROVIDER_REF = os.getenv("YTDLP_POT_PROVIDER_REF", "2.0.2")
 YTDLP_POT_DENO_BIN = os.getenv("YTDLP_POT_DENO_BIN", "deno")
 # yt-dlp player client for YouTube extractions. EMPTY = let yt-dlp pick its
 # own default client set (the only supported mode). Do NOT pin `mweb`: as of

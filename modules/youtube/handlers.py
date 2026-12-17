@@ -13,13 +13,14 @@ from utils.propagation import stop
 import config
 from utils.shared import queue
 from utils.gate import is_authorized
+from utils.subscription.access import can_use_extras
 from modules.youtube.scraper import clean_vtt_subtitles, search_ytdlp_flat
 
 
 def register_youtube_handlers(app: Client, premium_app: Client | None = None):
     @app.on_message(filters.command("yt") & filters.private, group=0)
     async def yt_search(client: Client, message: Message):
-        if not is_authorized(message.from_user.id):
+        if not await can_use_extras(client, message.from_user.id):
             # Strangers stay invisible to extras: no reply (avoids oracle),
             # no fall-through (avoids the downloader grabbing "/yt ...").
             stop(message)
@@ -62,7 +63,7 @@ def register_youtube_handlers(app: Client, premium_app: Client | None = None):
         stop(message)
     @app.on_message(filters.command("ytrecent") & filters.private, group=0)
     async def ytrecent_handler(client: Client, message: Message):
-        if not is_authorized(message.from_user.id):
+        if not await can_use_extras(client, message.from_user.id):
             stop(message)
             return
         raw = (message.text or "")[9:].strip()
@@ -97,7 +98,7 @@ def register_youtube_handlers(app: Client, premium_app: Client | None = None):
         stop(message)
     @app.on_message(filters.command("ytch") & filters.private, group=0)
     async def ytch_handler(client: Client, message: Message):
-        if not is_authorized(message.from_user.id):
+        if not await can_use_extras(client, message.from_user.id):
             stop(message)
             return
         raw = (message.text or "")[5:].strip()
@@ -136,7 +137,7 @@ def register_youtube_handlers(app: Client, premium_app: Client | None = None):
         status = await message.reply_text("📥 Enqueueing transcript job...")
         user_id = message.from_user.id
         # check auth gate via is_authorized (security gate already did, but keep)
-        if not is_authorized(user_id):
+        if not await can_use_extras(client, user_id):
             await status.edit_text("🚫 Not authorized.")
             stop(message)
             return

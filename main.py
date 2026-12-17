@@ -552,8 +552,10 @@ async def main_engine():
         import utils.shared as shared
         try:
             pot_manager = PotProviderManager()
-            await pot_manager.start()
+            # Keep the manager visible to the Admin Console even if the first
+            # start fails; the supervisor below retries with backoff.
             shared.pot_manager_instance = pot_manager
+            await pot_manager.start()
             shared.POT_AVAILABLE = True
             logging.info(f"[POT] Provider started on 127.0.0.1:{config.YTDLP_POT_PORT}")
         except Exception as e:
@@ -562,9 +564,8 @@ async def main_engine():
                 "YouTube downloads will be UNAVAILABLE until this is fixed "
                 "(Admin Console -> PO Token, or re-run ./install.sh)."
             )
-            shared.pot_manager_instance = None
+            shared.pot_manager_instance = pot_manager
             shared.POT_AVAILABLE = False
-            pot_manager = None
 
     # 9. Configure and launch Uvicorn (FastAPI Web Server) on port 8080
     from modules.stream_handler import fastapi_app

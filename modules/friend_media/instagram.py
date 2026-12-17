@@ -34,6 +34,7 @@ import logging
 import config
 
 from utils import ig_session_guard
+from utils.netscape import parse_cookie_line
 
 from . import common
 
@@ -174,10 +175,10 @@ def _ig_sessionid_from_jar():
     try:
         with open(_IG_JAR, "r", encoding="utf-8", errors="replace") as f:
             for raw in f:
-                if raw.startswith("#") or not raw.strip():
+                parts = parse_cookie_line(raw)
+                if parts is None:
                     continue
-                parts = raw.rstrip("\n").split("\t")
-                if len(parts) >= 7 and parts[5] == "sessionid" and parts[6]:
+                if parts[5] == "sessionid" and parts[6]:
                     return parts[6]
     except Exception:
         pass
@@ -355,8 +356,12 @@ async def _ig_client():
                 sid = _ig_sessionid_from_jar()
                 try:
                     ok = c.login_by_sessionid(sid)
-                except Exception:
-                    _IG_BOOT_SIG = sig  # never retry this sessionid
+                except Exception as e:
+                    # A rejected session must never be retried. A timeout/5xx/
+                    # connection blip is NOT a rejection: leave the gate open
+                    # so the next cycle can try this same fresh sessionid.
+                    if _ig_auth_failure(e):
+                        _IG_BOOT_SIG = sig
                     raise
                 if not ok:
                     _IG_BOOT_SIG = sig
@@ -787,6 +792,7 @@ async def archive_instagram_posts(key, friend, bot=None):
             return 0
 
         new_items = [m for m in medias if int(getattr(m, "pk", 0)) > int(watermark)][-max_posts:]
+        last_delivered_pk = int(watermark)
         for idx, media in enumerate(new_items, start=1):
             # Inter-post jitter (anti-rate-limit). Same idea as the story
             # loop above: scale with the burst so big backfills space out
@@ -801,7 +807,7 @@ async def archive_instagram_posts(key, friend, bot=None):
             try:
                 path = await _download_media(cl, media, "fmig_p_")
                 if not path:
-                    continue
+                    break
                 kind = "video" if str(path).lower().endswith((".mp4", ".mov", ".webm")) else "photo"
                 cap = getattr(media, "caption_text", "") or ""
                 cap = (cap[:180] + "…") if len(cap) > 180 else cap
@@ -809,16 +815,21 @@ async def archive_instagram_posts(key, friend, bot=None):
                 if cap:
                     caption += f"\n\n{cap}"
                 ok = await common._safe_deliver_raw(bot_c, dest, path, kind, caption=caption)
-                if ok:
-                    delivered += 1
+                if not ok:
+                    break
+                delivered += 1
+                last_delivered_pk = max(last_delivered_pk, int(getattr(media, "pk", 0)))
             except Exception as e:
                 logger.warning(f"[FriendMedia:ig] post {idx} failed: {e}")
+                break
             finally:
                 _cleanup(path)
 
-        if new_items and delivered:
+        # Watermark only advances through the contiguous delivered prefix —
+        # a later success must not skip an earlier failed post.
+        if new_items and last_delivered_pk > int(watermark):
             from . import state as fm_state
-            await fm_state.update_friend(key, {"last_ig_media_pk": newest})
+            await fm_state.update_friend(key, {"last_ig_media_pk": str(last_delivered_pk)})
     except Exception as e:
         logger.warning(f"[FriendMedia:ig] posts archive failed for {ig_user}: {e}")
     return delivered

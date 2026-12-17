@@ -137,3 +137,18 @@ async def check_access(client, user_id: int) -> tuple[bool, str]:
         return True, "ok"
 
     return False, "need_subscription"
+
+
+async def can_use_extras(client, user_id: int) -> bool:
+    """Shared gate for the group-0 extras (/yt*, /tr, /web, GitHub, ...).
+
+    In subscription mode an expired/revoked subscription must not leave the
+    previously-added ``authorized`` entry as a permanent bypass; use the same
+    access decision as the downloader. Legacy mode keeps pure is_authorized
+    semantics through check_access.
+    """
+    try:
+        allowed, _reason = await check_access(client, user_id)
+        return allowed
+    except Exception:
+        return False

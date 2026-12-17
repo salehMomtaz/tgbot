@@ -3,13 +3,14 @@ from pyrogram import Client, filters
 from pyrogram.types import Message
 from utils.propagation import stop
 from utils.gate import is_authorized
+from utils.subscription.access import can_use_extras
 from modules.translate.api import google_translate_async
 
 
 def register_translate_handlers(app: Client):
     @app.on_message(filters.command("tr") & filters.private, group=0)
     async def tr_handler(client: Client, message: Message):
-        if not is_authorized(message.from_user.id):
+        if not await can_use_extras(client, message.from_user.id):
             # Strangers stay invisible to extras: no reply (avoids oracle),
             # no fall-through (avoids the downloader grabbing "/tr ...").
             stop(message)

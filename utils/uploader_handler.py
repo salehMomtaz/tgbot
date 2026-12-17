@@ -99,6 +99,9 @@ async def send_single_media(bot_client: Client, premium_client: Client, chat_id:
     # file sent via send_video arrives as an unplayable "video" bubble.
     if action == 'd' and os.path.splitext(file_path)[1].lower() not in (_PLAYABLE_VIDEO | _PLAYABLE_AUDIO):
         force_document = True
+    is_audio = action == 'a' or (
+        action == 'd' and os.path.splitext(file_path)[1].lower() in _PLAYABLE_AUDIO
+    )
 
     if force_document:
         return await send_reply_safe(
@@ -111,7 +114,7 @@ async def send_single_media(bot_client: Client, premium_client: Client, chat_id:
             progress=progress_fn
         )
 
-    if action == 'a':
+    if is_audio:
         return await send_reply_safe(
             client.send_audio,
             reply_to_message_id,
@@ -159,9 +162,12 @@ async def _stage_and_relay(bot_client: Client, premium_client: Client, chat_id: 
     """
     from utils.downloader import probe_video_dimensions
 
+    is_audio = action == 'a' or (
+        action == 'd' and os.path.splitext(file_path)[1].lower() in _PLAYABLE_AUDIO
+    )
     stage_caption = (
         f"📦 **Staged for delivery to `{chat_id}`**\n"
-        f"{'📄' if force_document else ('🎵' if action == 'a' else '🎥')} **{title}**\n"
+        f"{'📄' if force_document else ('🎵' if is_audio else '🎥')} **{title}**\n"
         f"`{os.path.basename(file_path)}`"
     )
 
@@ -175,7 +181,7 @@ async def _stage_and_relay(bot_client: Client, premium_client: Client, chat_id: 
             thumb=thumb_path if (thumb_path and os.path.exists(thumb_path)) else None,
             progress=progress_fn
         )
-    elif action == 'a':
+    elif is_audio:
         staged = await send_reply_safe(
             premium_client.send_audio,
             None,
@@ -210,7 +216,7 @@ async def _stage_and_relay(bot_client: Client, premium_client: Client, chat_id: 
 
     user_caption = caption or (
         f"📁 **{title}**" if force_document
-        else f"🎵 **{title}**\nUploaded via Downloader Bot" if action == 'a'
+        else f"🎵 **{title}**\nUploaded via Downloader Bot" if is_audio
         else f"🎥 **{title}**\nUploaded via Downloader Bot"
     )
 

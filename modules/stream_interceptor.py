@@ -39,7 +39,9 @@ def register_stream_interceptor_handlers(app: Client):
             "created_at": time.time()
         }
         
-        safe_file_name = urllib.parse.quote(file_name)
+        # A "/" inside the name is left unescaped by quote()'s default safe
+        # set and would break the {file_name} route; escape everything.
+        safe_file_name = urllib.parse.quote(file_name, safe="")
         stream_url = f"{config.DOMAIN}/stream/{token}/{safe_file_name}"
         
         await log_event(f"🔗 **Stream Link Generated:** `{file_name}` ({round(file_size / (1024*1024), 2)}MB) for User `{message.from_user.id}`.")

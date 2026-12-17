@@ -51,6 +51,7 @@ import time
 from typing import Any
 
 from utils import cookie_history
+from utils.netscape import parse_cookie_line
 
 SNAPSHOT_DIR = os.path.join("cache", "cookies")
 META_FILE = os.path.join("cookies", "meta.json")
@@ -214,15 +215,8 @@ def _parse_cookie_lines(path: str) -> "list[tuple[tuple[str, str, str], str]]":
         with open(path, "r", encoding="utf-8", errors="replace") as f:
             for raw in f:
                 line = raw.rstrip("\n").rstrip("\r")
-                if not line or line.startswith("#"):
-                    if line.startswith("#HttpOnly_"):
-                        work = line[len("#HttpOnly_"):]
-                    else:
-                        continue
-                else:
-                    work = line
-                parts = work.split("\t")
-                if len(parts) < 7:
+                parts = parse_cookie_line(line)
+                if parts is None:
                     continue
                 # Reassigning an existing key updates the value but keeps its
                 # original position — last-write-wins, stable order.
@@ -486,6 +480,13 @@ def normalize_jar(cookie_path: str, allowed_domains: "tuple[str, ...] | None" = 
 
 def overlay_cookies(cookie_path: str, updates: dict[tuple[str, str], str],
                     actor: str = "unknown") -> int:
+    """Overlay cookie updates atomically while holding the jar write lock."""
+    with _LOCK:
+        return _overlay_cookies_locked(cookie_path, updates, actor)
+
+
+def _overlay_cookies_locked(cookie_path: str, updates: dict[tuple[str, str], str],
+                            actor: str = "unknown") -> int:
     """Overlay specific cookie value updates into a Netscape jar, atomically.
 
     ``updates`` maps ``(domain, name) -> new_value``. Only the named cookies are

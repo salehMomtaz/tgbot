@@ -107,7 +107,7 @@ def download_media(url: str, format_id: str | None = None, format_type: str = 'v
     is_instagram = "instagram.com" in url.lower()
     is_tiktok_embed = "tiktok.com/embed/" in url.lower()
     use_cookies_now = bool(site_jar) and not is_instagram and not is_tiktok_embed
-    cookie_path = cookie_manager.acquire(site_jar) if use_cookies_now else None
+    cookie_path = None
 
     # Conservative disk check: reserve the 2x-merge peak headroom for the
     # expected file size (falls back to 1 GB when the size is unknown). This
@@ -127,14 +127,19 @@ def download_media(url: str, format_id: str | None = None, format_type: str = 'v
         'keep_fragments': False,
         'proxy': getattr(config, "YTDLP_PROXY", None),
     }
-    if use_cookies_now:
-        ydl_opts['cookiefile'] = cookie_path
-
     user_agent = getattr(config, "YTDLP_USER_AGENT", "")
     if user_agent:
         ydl_opts['user_agent'] = user_agent
 
     ydl_opts = _apply_pot_options(ydl_opts, url)
+
+    # Acquire only after the fallible disk/POT setup: a snapshot taken before
+    # these checks leaked on an exception before the try/finally that commits
+    # it. It still happens before the yt-dlp attempt that uses it.
+    if use_cookies_now:
+        cookie_path = cookie_manager.acquire(site_jar)
+        if cookie_path:
+            ydl_opts['cookiefile'] = cookie_path
 
     if format_selector:
         # Playlist path: a robust tier selector is supplied; ignore format_id.

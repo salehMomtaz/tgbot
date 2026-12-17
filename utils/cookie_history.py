@@ -46,6 +46,8 @@ import threading
 import time
 from typing import Any
 
+from utils.netscape import parse_cookie_line
+
 HISTORY_FILE = os.path.join("cookies", "history.jsonl")
 SNAPSHOT_DIR = os.path.join("cookies", "history_snapshots")
 
@@ -76,11 +78,10 @@ def _parse_lines(path: str) -> list[list[str]]:
         with open(path, "r", encoding="utf-8", errors="replace") as f:
             for raw in f:
                 line = raw.rstrip("\n").rstrip("\r")
-                if not line or line.startswith("#"):
+                parts = parse_cookie_line(line)
+                if parts is None:
                     continue
-                parts = line.split("\t")
-                if len(parts) >= 7:
-                    out.append(parts)
+                out.append(parts)
     except Exception:
         pass
     return out

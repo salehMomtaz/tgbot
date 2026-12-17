@@ -96,7 +96,11 @@ def is_ytdlp_supported(url: str) -> bool:
         return False
     for _, pattern in _compile_ytdlp_patterns():
         try:
-            if pattern.search(url):
+            # Use match(), like yt-dlp's own suitable() check. A .search()
+            # over the whole URL matched an extractor pattern embedded in a
+            # query string (http://127.0.0.1:4417/foo?u=https://vimeo.com/...)
+            # and bypassed the direct-file SSRF guard.
+            if pattern.match(stripped):
                 return True
         except Exception:
             continue
@@ -109,7 +113,7 @@ def get_ytdlp_extractor_name(url: str) -> str | None:
         return None
     for name, pattern in _compile_ytdlp_patterns():
         try:
-            if pattern.search(url):
+            if pattern.match(url.strip()):
                 return name
         except Exception:
             continue

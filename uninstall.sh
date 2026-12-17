@@ -75,6 +75,25 @@ if [[ -f /etc/systemd/system/tgbot-monitor.service ]]; then
     fi
 fi
 
+# 1d. Remove the XChat-bridge unit (installed + enabled by install.sh, even
+# though it is a harmless no-op until X is configured).
+if [[ -f /etc/systemd/system/tgbot-xchat-bridge.service ]]; then
+    if ask "Stop, disable, and remove the tgbot-xchat-bridge systemd service?"; then
+        $SUDO systemctl disable --now tgbot-xchat-bridge 2>/dev/null || true
+        $SUDO rm -f /etc/systemd/system/tgbot-xchat-bridge.service
+        $SUDO systemctl daemon-reload
+        log "Removed tgbot-xchat-bridge systemd unit."
+    fi
+fi
+
+# 1e. Remove the certbot deploy hook this installer wrote (if present).
+if [[ -f /etc/letsencrypt/renewal-hooks/deploy/tgbot-copy.sh ]]; then
+    if ask "Remove the tgbot certbot renewal hook?"; then
+        $SUDO rm -f /etc/letsencrypt/renewal-hooks/deploy/tgbot-copy.sh
+        log "Removed tgbot certbot renewal hook."
+    fi
+fi
+
 # 2. bgutil-provider/
 if [[ -d "bgutil-provider" ]]; then
     if ask "Remove bgutil-provider/ (cloned PO-token provider, ~200 MB)?"; then
@@ -95,11 +114,21 @@ else
     log "venv/ not present — skipping."
 fi
 
-# 4. Deno (~/.deno) + PATH line in ~/.bashrc
-if [[ -d "$HOME/.deno" ]]; then
-    if ask "Remove Deno runtime ($HOME/.deno)?"; then
-        rm -rf "$HOME/.deno"
-        log "Removed $HOME/.deno."
+# 4. Deno (~/.deno) + PATH line in ~/.bashrc. Under `sudo ./uninstall.sh`
+# $HOME is /root, but install.sh put Deno in the invoking user's home — use
+# the manifest's recorded `deno:` path first.
+DENO_HOME=""
+if [[ -f "$MANIFEST" ]]; then
+    DENO_HOME="$(grep -m1 '^deno:' "$MANIFEST" | cut -d: -f2- || true)"
+fi
+if [[ -z "$DENO_HOME" && -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
+    DENO_HOME="$(getent passwd "$SUDO_USER" | cut -d: -f6)/.deno"
+fi
+if [[ -z "$DENO_HOME" ]]; then DENO_HOME="$HOME/.deno"; fi
+if [[ -d "$DENO_HOME" ]]; then
+    if ask "Remove Deno runtime ($DENO_HOME)?"; then
+        rm -rf "$DENO_HOME"
+        log "Removed $DENO_HOME."
         if [[ -f "$HOME/.bashrc" ]] && grep -q '# Added by tgbot install.sh' "$HOME/.bashrc"; then
             # Delete the two lines we appended.
             sed -i '/# Added by tgbot install.sh/d; /export PATH="\$HOME\/\.deno\/bin:\$PATH"/d' "$HOME/.bashrc"
@@ -107,7 +136,7 @@ if [[ -d "$HOME/.deno" ]]; then
         fi
     fi
 else
-    log "Deno ($HOME/.deno) not present — skipping."
+    log "Deno ($DENO_HOME) not present — skipping."
 fi
 
 # 5. Swap file (only if our manifest recorded creating it, or if /swapfile exists)

@@ -27,15 +27,22 @@ def _is_nightly(version: str) -> bool:
 
 
 def _installed_kurigram_version() -> str | None:
-    """Return the runtime kurigram version (via the 'pyrogram' namespace) or
-    None. The wheel ships its code under ``pyrogram/`` (drop-in) and only
-    bumps ``pyrogram.__version__``; ``pip show kurigram`` is also valid but
-    the runtime identity is what matters for the bot."""
+    """Return the installed kurigram distribution version.
+
+    Do NOT use ``pyrogram.__version__`` here: after ``pip install -U`` it
+    still reflects the already-imported module, so before == after and the
+    update branch can never fire. importlib.metadata reads the fresh
+    dist-info from disk on every call.
+    """
     try:
-        import pyrogram  # noqa: import-outside-toplevel  (sync helper)
-        return getattr(pyrogram, "__version__", None)
+        from importlib.metadata import version
+        return version("kurigram")
     except Exception:
-        return None
+        try:
+            import pyrogram
+            return getattr(pyrogram, "__version__", None)
+        except Exception:
+            return None
 
 
 async def auto_update_ytdlp():

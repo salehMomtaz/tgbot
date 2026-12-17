@@ -99,13 +99,12 @@ def extract_formats(url: str) -> dict:
 
         ydl_opts = dict(base_opts)
         snap_path = None
-        if label != "no-auth" and cookie_path:
-            snap_path = cookie_manager.acquire(cookie_path)
-            if snap_path:
-                ydl_opts['cookiefile'] = snap_path
-        ydl_opts = _apply_pot_options(ydl_opts, url)
-
         try:
+            if label != "no-auth" and cookie_path:
+                snap_path = cookie_manager.acquire(cookie_path)
+                if snap_path:
+                    ydl_opts['cookiefile'] = snap_path
+            ydl_opts = _apply_pot_options(ydl_opts, url)
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 register_instagram_extractor(ydl)
                 info = ydl.extract_info(url, download=False)

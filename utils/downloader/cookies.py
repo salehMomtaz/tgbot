@@ -9,7 +9,7 @@ import urllib.parse
 import config
 import utils.shared as shared
 from utils import cookie_manager
-from .url_normalize import _apply_pot_options
+from .url_normalize import _apply_pot_options, host_matches
 
 
 def _purge_cookie_snapshots(original_path: str | None = None) -> None:
@@ -20,11 +20,10 @@ def _purge_cookie_snapshots(original_path: str | None = None) -> None:
 
 def _resolve_jar_path(url: str) -> str | None:
     """Map *url* to its real on-disk cookie jar path (no snapshot)."""
-    url_lower = url.lower()
     cookie_path = None
-    if "youtube.com" in url_lower or "youtu.be" in url_lower:
+    if host_matches(url, ("youtube.com", "youtu.be")):
         cookie_path = config.YT_COOKIES
-    elif "instagram.com" in url_lower:
+    elif host_matches(url, ("instagram.com",)):
         # INSTAGRAM IS INSTAGRAPI-ONLY (2026-11-10, operator requirement).
         # yt-dlp must NEVER receive the Instagram jar — not authenticated, not
         # anonymous. The jar's sessionid/csrftoken/mid/rur belong exclusively to
@@ -32,9 +31,9 @@ def _resolve_jar_path(url: str) -> str | None:
         # write-back). Instagram media is delivered by the native instagrapi
         # path; yt-dlp is not a supported transport for this platform.
         return None
-    elif "tiktok.com" in url_lower:
+    elif host_matches(url, ("tiktok.com",)):
         cookie_path = config.TT_COOKIES
-    elif "twitter.com" in url_lower or "x.com" in url_lower:
+    elif host_matches(url, ("twitter.com", "x.com")):
         cookie_path = config.X_COOKIES
     else:
         # Check for site-specific cookies in cookies/ytdlp/<sitename>.txt
@@ -165,14 +164,13 @@ def _site_cookie_context(url: str) -> tuple[str, str]:
 
     Mirrors get_cookies_for_url's mapping so an error always names the jar the
     bot actually tried to use for that site."""
-    lower = (url or "").lower()
-    if "youtube.com" in lower or "youtu.be" in lower:
+    if host_matches(url, ("youtube.com", "youtu.be")):
         return ("YouTube/Google", config.YT_COOKIES)
-    if "instagram.com" in lower:
+    if host_matches(url, ("instagram.com",)):
         return ("Instagram", config.IG_COOKIES)
-    if "tiktok.com" in lower:
+    if host_matches(url, ("tiktok.com",)):
         return ("TikTok", config.TT_COOKIES)
-    if "twitter.com" in lower or "x.com" in lower:
+    if host_matches(url, ("twitter.com", "x.com")):
         return ("X", config.X_COOKIES)
     # Per-site jar lookup (cookies/ytdlp/<site>.txt)
     try:
