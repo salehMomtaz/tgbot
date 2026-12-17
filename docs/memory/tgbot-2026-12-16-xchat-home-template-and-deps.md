@@ -145,9 +145,11 @@ kurigram filter dependency, verify upstream first).
 
 ## Operator actions still open
 
-1. `DIRECT_FORWARD_PROXY` remains dead (proxy `410 Gone`/ReadTimeout);
-   the X worker's circuit breaker relays direct and re-probes every 30 min.
-   Renew/replace the proxy (or unset it) when convenient.
+1. ~~`DIRECT_FORWARD_PROXY` remains dead (proxy `410 Gone`/ReadTimeout).~~
+   **Resolved 2026-12-17:** rotated to a fresh IPRoyal sticky session built
+   from the current `PROXYUSER`/`PROXYPASS`; see
+   `tgbot-2026-12-17-xchat-message-keys-and-proxy.md`. (A new XChat
+   contents-encryption v1 breakage found the same day is fixed there too.)
 2. Instagram stays paused/latched (`IG_AUTH_ENABLED=false`,
    `cache/ig_session_dead.json`); `igcookies.txt` was last warm 33 days ago.
    Upload a fresh app-native session jar (see `tools/mint_ig_session.py`)

@@ -730,6 +730,22 @@ hands out depend on it. Do not re-add a webapp Mini App without an explicit ask.
     parser still lacks this template, so keep the bridge-side fallback even
     after future emusks bumps. Regression test:
     `tests/test_xchat_bridge_identity.py`.
+    **XChat per-message contents encryption v1 (2026-12-17).** A
+    `MessageCreateEvent` whose `contents_encryption_version` (thrift field 112)
+    is `>= 1` is encrypted under a per-message key derived from the
+    conversation key, NOT under the conversation key directly:
+    `HKDF-SHA256(ikm=conversation_key, salt="xchat-message-key",
+    info="{sender_id}:{message_id}", length=32)` (`sender_id` canonical
+    decimal; v0/unset keeps the old conversation-key path). Without this,
+    `decryptBody` fails on every v1 event and `fetchNewMessages` silently
+    skips it — the bridge looks alive and polls, but its cursor stalls while
+    new shares pile up (2026-12-17: 40 pending). `xchat_bridge.mjs` now derives
+    the key when `mce[112] >= 1` before decrypting. Spec/sources:
+    `xdevplatform/chat-xdk` `docs/CRYPTO.md` §5 "Message Keys" and
+    `mautrix/twitter` `crypto/messagekeys.go`. If v1 XChat media attachments
+    need decryption, the attachment key is
+    `HKDF-SHA256(message_key, salt="xchat-attachment-key", info=attachment_id)`.
+    Regression test: `tests/test_xchat_bridge_identity.py`.
     **twikit's transaction bootstrap is pinned to `x.com/i/jf/` (2026-11-23).**
     X rolled the Rolldown frontend out to `/` and `/home`, which no longer
     serve the `ondemand.s` webpack chunk map that twikit's
