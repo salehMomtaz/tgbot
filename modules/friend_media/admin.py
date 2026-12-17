@@ -765,9 +765,7 @@ async def _run_archives(client, friends, status_msg, full=False):
     # but that still produces a "⚠️ IG ... skipped" summary line per friend,
     # every cycle, for hours (the 2026-09-05 pattern: 12 lines/hour of
     # identical noise). Collapse it to ONE honest line per cycle here.
-    ig_paused = False
     if fm_ig._IG_BREAKER["tripped_at"] and fm_ig._ig_breaker_open():
-        ig_paused = True
         logger.warning(
             f"[FriendMedia] IG archives paused for this cycle (session dead: "
             f"{fm_ig._IG_BREAKER['reason'] or 'auth rejected'}). Upload a fresh "
@@ -1018,7 +1016,7 @@ async def _run_ig_archive(client, status_msg, key, friend):
                     pass
 
             async with _ARCHIVE_LOCK:
-                zip_path = await fm_ig.archive_instagram_full(
+                await fm_ig.archive_instagram_full(
                     key, friend, bot=client, status_cb=_cb)
             await status.edit_text(
                 f"✅ IG archive of @{ig_user} delivered.\n"

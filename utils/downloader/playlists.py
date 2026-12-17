@@ -59,28 +59,27 @@ def extract_playlist_meta(url: str) -> dict:
     down. Cookies are still passed for age/member-restricted playlists.
     """
     cookie_path = get_cookies_for_url(url)
+    try:
+        ydl_opts = {
+            'quiet': True,
+            'no_warnings': True,
+            'extract_flat': True,
+            'skip_download': True,
+            'noplaylist': False,
+            'proxy': getattr(config, "YTDLP_PROXY", None),
+        }
+        if cookie_path:
+            ydl_opts['cookiefile'] = cookie_path
 
-    ydl_opts = {
-        'quiet': True,
-        'no_warnings': True,
-        'extract_flat': True,
-        'skip_download': True,
-        'noplaylist': False,
-        'proxy': getattr(config, "YTDLP_PROXY", None),
-    }
-    if cookie_path:
-        ydl_opts['cookiefile'] = cookie_path
+        user_agent = getattr(config, "YTDLP_USER_AGENT", "")
+        if user_agent:
+            ydl_opts['user_agent'] = user_agent
 
-    user_agent = getattr(config, "YTDLP_USER_AGENT", "")
-    if user_agent:
-        ydl_opts['user_agent'] = user_agent
-
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url, download=False)
-        except Exception as e:
-            cookie_manager.commit(cookie_path, success=False, error_text=str(e))
-            raise
+    except Exception as e:
+        cookie_manager.commit(cookie_path, success=False, error_text=str(e))
+        raise
     cookie_manager.commit(cookie_path, success=True)
 
     if not info or info.get('_type') != 'playlist':

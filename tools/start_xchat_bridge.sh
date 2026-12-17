@@ -127,7 +127,10 @@ while true; do
         # signature captures exactly the inputs the sidecar reads at startup.
         JAR_MTIME=""
         if [[ -f "cookies/twitter/xcookies.txt" ]]; then
-            JAR_MTIME="$(stat -c %Y cookies/twitter/xcookies.txt 2>/dev/null || true)"
+            # Include size, inode and nanosecond mtime: a second-resolution
+            # %Y missed admin/yt-dlp replacements within the same second and
+            # the sidecar kept using the old account's session.
+            JAR_MTIME="$(stat -c '%Y:%s:%i:%y' cookies/twitter/xcookies.txt 2>/dev/null || true)"
         fi
         SIG="${XCHAT_PIN}|${JAR_MTIME}|${XCHAT_POLL_MIN_SECONDS:-10}|${XCHAT_POLL_MAX_SECONDS:-600}"
 

@@ -121,6 +121,7 @@ function canonicalize(msg, seq, at) {
         id: seq, at, kind: "media",
         media_url: mediaUrl,
         is_photo: type === 1,
+        media_type: typeof type === "number" ? type : null,
         text: msg.text || "",
       };
     }
@@ -291,6 +292,74 @@ async function main() {
     }
   }
 
+  // Walk every inbox page, then X's message-requests tray. `conversations()`
+  // is only the first inbox page; a linked peer/new request beyond it would
+  // otherwise never be scanned (and its linking code never seen).
+  let convCache = { at: 0, list: [] };
+  const CONV_CACHE_MS = 60_000;
+  async function listDirectConversations() {
+    if (convCache.list.length && Date.now() - convCache.at < CONV_CACHE_MS) {
+      return convCache.list;
+    }
+    const byId = new Map();
+    const seenCursors = new Set();
+    let cursor = null;
+    let requestsCount = null;
+    for (let pageNo = 0; pageNo < 50; pageNo++) {
+      const page = cursor
+        ? await client.xchat.inbox({ cursor })
+        : await client.xchat.inbox();
+      if (page.requestsCount !== undefined && page.requestsCount !== null) {
+        requestsCount = Number(page.requestsCount);
+      }
+      for (const conv of page.conversations || []) {
+        if (conv?.conversationId) byId.set(conv.conversationId, conv);
+      }
+      const next = page.cursor;
+      const key = next?.cursorId ? String(next.cursorId) : "";
+      if (!key || seenCursors.has(key)) break;
+      seenCursors.add(key);
+      cursor = next;
+    }
+    if (requestsCount === null || requestsCount > 0) try {
+      let rcursor = null;
+      const seenRequestCursors = new Set();
+      for (let pageNo = 0; pageNo < 20; pageNo++) {
+        const page = rcursor
+          ? await client.xchat.requests({ cursor: rcursor })
+          : await client.xchat.requests();
+        for (const req of page.requests || []) {
+          if (!req?.conversationId) continue;
+          let latest = req.latestSequenceId;
+          if (latest === undefined || latest === null) {
+            latest = req.latestMessage?.sequenceId ?? "0";
+            for (const m of req.messages || []) {
+              try {
+                if (m?.sequenceId && BigInt(m.sequenceId) > BigInt(latest)) latest = m.sequenceId;
+              } catch {}
+            }
+          }
+          const existing = byId.get(req.conversationId) || {};
+          byId.set(req.conversationId, {
+            ...req,
+            ...existing,
+            latestSequenceId: existing.latestSequenceId ?? latest,
+          });
+        }
+        const next = page.cursor;
+        const key = next?.cursorId ? String(next.cursorId) : "";
+        if (!key || seenRequestCursors.has(key)) break;
+        seenRequestCursors.add(key);
+        rcursor = next;
+      }
+    } catch (e) {
+      console.error(`[xchat_bridge] requests scan failed: ${e?.message ?? e}`);
+    }
+    const list = [...byId.values()];
+    convCache = { at: Date.now(), list };
+    return list;
+  }
+
   while (true) {
     try {
       // 1) Self-DM conversation (unchanged path).
@@ -310,8 +379,9 @@ async function main() {
       //    carries `sender` (the peer's user id) and `conv`, so the bot can
       //    relay only from explicitly linked accounts.
       try {
-        const convos = await client.xchat.conversations();
+        const convos = await listDirectConversations();
         for (const conv of convos) {
+          try {
           if (conv.type !== "direct") continue;               // skip groups
           const peerId = (conv.participants || []).find((p) => String(p) !== String(me.id));
           if (!peerId) continue;                              // self-DM handled above
@@ -356,6 +426,9 @@ async function main() {
             if (incoming.length) {
               console.log(`[xchat_bridge] emitted ${incoming.length} message(s) from ${peerId}`);
             }
+          }
+          } catch (convErr) {
+            console.error(`[xchat_bridge] conversation ${conv?.conversationId ?? "?"} scan failed: ${convErr?.message ?? convErr}`);
           }
         }
       } catch (e) {

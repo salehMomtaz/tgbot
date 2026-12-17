@@ -8,7 +8,7 @@ import os
 import logging
 import utils.shared as shared
 from .cookies import _resolve_jar_path
-from .url_normalize import normalize_url, _is_youtube, _apply_pot_options
+from .url_normalize import normalize_url, _is_youtube, _apply_pot_options, host_matches
 from .sizing import (
     estimate_format_size,
     _sane_filesize,
@@ -18,7 +18,6 @@ from .sizing import (
     _ensure_disk_space,
 )
 from .errors import _is_live_or_storyboard_only, _storyboard_error, _classify_ytdl_error
-from .instagram_post import register_instagram_extractor
 from utils import cookie_manager
 import yt_dlp
 import config
@@ -30,7 +29,7 @@ def extract_formats(url: str) -> dict:
     # HARD GUARD (2026-11-10): Instagram is instagrapi-only. yt-dlp must never
     # be used for an Instagram URL — not even anonymously. The Telegram link
     # path routes IG to the native instagrapi delivery instead.
-    if "instagram.com" in (url or "").lower():
+    if host_matches(url, ("instagram.com",)):
         raise RuntimeError(
             "Instagram is instagrapi-only: yt-dlp must not extract Instagram "
             "URLs (native delivery handles them).")
@@ -61,28 +60,16 @@ def extract_formats(url: str) -> dict:
     # no-auth fallback. The PO-token provider must be running; if it isn't,
     # _apply_pot_options raises an actionable error before any extraction.
     #
-    # Instagram: no-auth FIRST. Public reels/posts resolve anonymously, and
-    # burning the session on public content only shortens its life. Cookies
-    # are the fallback for login-walled content (private follows, sensitive
-    # posts). Rotation write-back (cookie_manager.commit) keeps the jar fresh,
-    # which is what makes this fallback trustworthy. Do not re-order — stale
-    # sessions made cookies trigger HTTP 400 on Instagram's authenticated API;
-    # that failure mode is why the ladder was flipped.
-    #
     # Other sites: cookies first (fast path), no-auth as fallback.
     original_pot = shared.is_pot_enabled()
     if _is_youtube(url):
         strategies = [("cookies+pot", True)]
-    elif "instagram.com" in url.lower():
-        strategies = [("no-auth", None)]
-        if cookie_path:
-            strategies.append(("cookies", False))
     else:
         strategies = []
         if cookie_path:
             strategies.append(("cookies", False))
         strategies.append(("no-auth", None))
-        if "tiktok.com" in url.lower():
+        if host_matches(url, ("tiktok.com",)):
             # TikTok's anti-bot interstitial is stochastic — the same URL flips
             # between pass and fail across attempts. One extra no-auth retry is
             # cheap and converts many "site changed its layout" failures.
@@ -106,7 +93,6 @@ def extract_formats(url: str) -> dict:
                     ydl_opts['cookiefile'] = snap_path
             ydl_opts = _apply_pot_options(ydl_opts, url)
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                register_instagram_extractor(ydl)
                 info = ydl.extract_info(url, download=False)
         except Exception as e:
             last_error = e

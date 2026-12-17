@@ -162,6 +162,10 @@ log "Installing Python dependencies (incl. bgutil yt-dlp plugin)..."
 source venv/bin/activate
 pip install -q --upgrade pip
 pip install -q -r requirements.txt
+# Tell run.sh the current dependency set is installed so a service restart
+# doesn't unconditionally re-run pip (and a transient PyPI outage can't stop
+# the bot from coming back up with the already-installed dependencies).
+sha256sum requirements.txt | cut -d' ' -f1 > venv/.tgbot-requirements.sha256
 
 # ---------------------------------------------------------------------------
 # 4a. Playwright Chromium for the sequential cookie refresher (utils/cookie_refresher.py)
@@ -174,7 +178,11 @@ pip install -q -r requirements.txt
 # "playwright not installed" and skips), so a failure must never block install.
 if python -c "import playwright" >/dev/null 2>&1; then
     log "Provisioning Playwright Chromium for the cookie refresher..."
-    if python -m playwright install chromium >/dev/null 2>&1; then
+    # Under `sudo`, keep the browser in the invoking user's cache (the bot
+    # runs as that user); otherwise it lands in /root/.cache and the online
+    # refresher cannot find it.
+    if HOME="$REAL_HOME" XDG_CACHE_HOME="$REAL_HOME/.cache" \
+            python -m playwright install chromium >/dev/null 2>&1; then
         log "Playwright Chromium installed."
         note "playwright-chromium:$(python -m playwright --version 2>/dev/null)"
     else
@@ -254,7 +262,7 @@ log "(First run compiles native libs and can take a few minutes on a small VPS.)
 # ---------------------------------------------------------------------------
 # 5b. Install the standalone system monitor (Go) → build/tgbot-monitor
 # ---------------------------------------------------------------------------
-# The monitor is the project's one Go component (docs/go-feasibility.md). It is
+# The monitor is the project's one Go component (docs/ARCHITECTURE.md). It is
 # a static stdlib-only binary. Two prebuilt static binaries ship with the repo
 # (prebuilt/tgbot-monitor-linux-amd64 / -arm64, built with CGO_ENABLED=0), so
 # a fresh install doesn't need the Go toolchain at all: we pick the binary for

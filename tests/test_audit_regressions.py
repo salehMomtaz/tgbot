@@ -192,6 +192,210 @@ def test_backup_path_is_per_jar():
     assert ig != config.YT_COOKIES_BACKUP and ig.startswith(config.IG_COOKIES)
 
 
+# ---------------------------------------------------------------------------
+# Remaining 2026-12-17 cleanup: geo negative cache, quota race, alert sink,
+# channel-scoped /ytch search, XChat paging/media types, PID reuse.
+# ---------------------------------------------------------------------------
+
+def test_ig_geo_negative_cache_prevents_retry_storms():
+    import time
+    import config
+    from utils import ig_geo
+
+    cfg_fields = ("IG_DIRECT_COUNTRY", "IG_DIRECT_COUNTRY_CODE",
+                  "IG_DIRECT_LOCALE", "IG_DIRECT_TZ_OFFSET", "IG_DIRECT_TZ_NAME")
+    old_cfg = {k: getattr(config, k, "") for k in cfg_fields}
+    old = (ig_geo._detect_live, ig_geo._read_cache, ig_geo._write_cache,
+           ig_geo._last_logged)
+    holder = {"data": {"country": "CZ", "city": "Prague",
+                       "timezone": "Europe/Prague", "source": "ipinfo",
+                       "ts": 1.0, "last_attempt_ts": time.time()}}
+    calls = [0]
+
+    def detect():
+        calls[0] += 1
+        return None
+
+    def read():
+        return dict(holder["data"]) if holder["data"] else None
+
+    def write(data):
+        holder["data"] = dict(data)
+
+    for k in cfg_fields:
+        setattr(config, k, "")
+    ig_geo._detect_live = detect
+    ig_geo._read_cache = read
+    ig_geo._write_cache = write
+    ig_geo._last_logged = ""
+    try:
+        # A recent failed attempt must suppress another 16s blocking lookup.
+        got = ig_geo.resolve()
+        assert got["country"] == "CZ" and calls[0] == 0
+        # After the retry window, one live failure refreshes last_attempt_ts...
+        holder["data"]["last_attempt_ts"] = time.time() - 3600
+        got = ig_geo.resolve()
+        assert calls[0] == 1 and got["country"] == "CZ"
+        # ...and the next call in the same minute is served from cache.
+        got = ig_geo.resolve()
+        assert calls[0] == 1 and got["country"] == "CZ"
+        # force=True must still retry immediately.
+        ig_geo.resolve(force=True)
+        assert calls[0] == 2
+    finally:
+        ig_geo._detect_live, ig_geo._read_cache, ig_geo._write_cache, \
+            ig_geo._last_logged = old
+        for k, v in old_cfg.items():
+            setattr(config, k, v)
+
+
+def test_quota_reservation_is_atomic_and_refundable():
+    from utils import gate
+    from utils.subscription import quota
+
+    old_db, old_limit = gate.DB_FILE, quota._daily_limit_for
+    with tempfile.TemporaryDirectory() as td:
+        gate.DB_FILE = os.path.join(td, "database.json")
+        gate.save_database({"usage": {}})
+        quota._daily_limit_for = lambda _uid: 1
+        try:
+            assert quota.try_consume_quota(990001) is True
+            assert quota.try_consume_quota(990001) is False
+            assert quota.check_quota(990001)[0] is False
+            quota.refund_quota(990001)
+            assert quota.check_quota(990001)[0] is True
+            assert quota.try_consume_quota(990001) is True
+            quota.refund_quota(990001)
+            assert quota.refund_quota(990001) == 0  # never below zero
+        finally:
+            quota._daily_limit_for = old_limit
+            gate.DB_FILE = old_db
+
+
+def test_payment_credit_and_used_tx_commit_in_one_write():
+    from utils import gate
+    from utils.subscription import store
+
+    old_db = gate.DB_FILE
+    with tempfile.TemporaryDirectory() as td:
+        gate.DB_FILE = os.path.join(td, "database.json")
+        gate.save_database({"usage": {}})
+        try:
+            entry = store.credit_subscription_payment(
+                990002, "basic", duration_days=1, granted_by="stars",
+                price_stars=100, tx="charge-atomic-1")
+            assert entry and entry["tier"] == "basic"
+            db = gate.load_database()
+            assert "charge-atomic-1" in db["sub_used_tx"]
+            assert db["subscriptions"]["990002"]["tier"] == "basic"
+            assert 990002 in db["authorized"]
+            # Redelivery is ignored without extending the expiry again.
+            assert store.credit_subscription_payment(
+                990002, "basic", duration_days=1, granted_by="stars",
+                price_stars=100, tx="charge-atomic-1") is None
+            assert gate.load_database()["subscriptions"]["990002"]["until"] == entry["until"]
+        finally:
+            gate.DB_FILE = old_db
+
+
+def test_email_change_alert_reaches_async_sink_from_worker_thread():
+    import threading
+    from utils import ig_anti_detect
+
+    class Dummy:
+        pass
+
+    async def run():
+        got = asyncio.Event()
+        seen = []
+        loop = asyncio.get_running_loop()
+
+        async def sink(msg):
+            seen.append(msg)
+            got.set()
+
+        cl = Dummy()
+        # Production builds the IG client in an executor thread now, so the
+        # installer must accept the loop explicitly; installing does not have a
+        # running loop there.
+        def install():
+            ig_anti_detect.install_email_change_alert(cl, alert_sink=sink, loop=loop)
+
+        installer = threading.Thread(target=install)
+        installer.start()
+        installer.join(5)
+
+        def worker():
+            try:
+                cl.change_password_handler("tester")
+            except RuntimeError:
+                pass  # expected: the worker must freeze
+
+        t = threading.Thread(target=worker)
+        t.start()
+        t.join(5)
+        await asyncio.wait_for(got.wait(), 2.0)
+        assert seen and "email change" in seen[0].lower()
+
+    asyncio.run(run())
+
+
+def test_ytch_search_uses_channel_scoped_url():
+    from modules.youtube import scraper
+
+    captured = {}
+
+    class FakeYDL:
+        def __init__(self, opts):
+            captured["opts"] = opts
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def extract_info(self, url, download=False):
+            captured["url"] = url
+            return {"entries": [{"id": "v1"}]}
+
+    old = scraper.yt_dlp.YoutubeDL
+    scraper.yt_dlp.YoutubeDL = FakeYDL
+    try:
+        entries = asyncio.run(scraper.search_youtube_channel("@BBCNews", "ai test", 5))
+    finally:
+        scraper.yt_dlp.YoutubeDL = old
+    assert captured["url"] == (
+        "https://www.youtube.com/@BBCNews/search?query=ai%20test")
+    assert captured["opts"]["playlistend"] == 5
+    assert entries == [{"id": "v1"}]
+
+
+def test_xchat_bridge_pages_inbox_requests_and_preserves_media_type():
+    root = Path(__file__).resolve().parents[1]
+    src = (root / "xchat_bridge.mjs").read_text(encoding="utf-8")
+    assert "client.xchat.inbox({ cursor })" in src
+    assert "client.xchat.requests" in src
+    assert 'media_type: typeof type === "number" ? type : null' in src
+
+
+def test_x_media_types_allow_audio_and_reject_html():
+    from modules.direct_forward.common import _x_media_payload_ok
+
+    assert _x_media_payload_ok(b"<html>login</html>", False, 4) is False
+    assert _x_media_payload_ok(b"ID3\x04audio-bytes", False, 4) is True
+    assert _x_media_payload_ok(b"ID3\x04audio-bytes", False, "4") is True
+    assert _x_media_payload_ok(b"%PDF-1.7 file", False, 5) is True
+
+
+def test_monitor_pid_must_be_tgbot_monitor_process():
+    from utils import system_monitor
+
+    if os.path.isdir("/proc"):
+        # This test process is alive, but its argv0 is not tgbot-monitor.
+        assert system_monitor._pid_is_monitor(os.getpid()) is False
+
+
 def _run() -> int:
     tests = sorted(
         (name, fn) for name, fn in globals().items()

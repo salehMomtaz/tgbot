@@ -7,7 +7,7 @@
 // process (the tgbot-monitor.service systemd unit, or a detached spawn from
 // main.py), not inside the bot.
 //
-// Why Go (see docs/go-feasibility.md): the monitor is the one component whose
+// Why Go (see docs/ARCHITECTURE.md): the monitor is the one component whose
 // profile — long-lived, resident, /proc-only, no shared library, must outlive
 // the bot — matches Go's strengths. A static binary drops the resident RSS
 // from ~27 MB (CPython) to a few MB on a 961 MB VPS, needs no interpreter or

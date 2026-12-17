@@ -73,9 +73,22 @@ if [[ ! -d "venv" ]]; then
     python3 -m venv venv
 fi
 
-# Install/upgrade Python dependencies (also installs the yt-dlp PO-token plugin).
+# Install/upgrade Python dependencies only when requirements.txt changed (also
+# installs the yt-dlp PO-token plugin). Running pip on every service start
+# turned a transient PyPI/network failure into a permanent restart loop.
 source venv/bin/activate
-pip install -q -r requirements.txt
+REQ_HASH="$(sha256sum requirements.txt | cut -d' ' -f1)"
+REQ_STAMP="venv/.tgbot-requirements.sha256"
+if [[ ! -f "$REQ_STAMP" || "$(cat "$REQ_STAMP" 2>/dev/null || true)" != "$REQ_HASH" ]]; then
+    echo "[run.sh] Installing/updating Python dependencies..."
+    if pip install -q -r requirements.txt; then
+        printf '%s\n' "$REQ_HASH" > "$REQ_STAMP"
+    else
+        echo "[run.sh] WARNING: pip install failed — continuing with the existing venv." >&2
+    fi
+else
+    echo "[run.sh] Python dependencies match requirements.txt — skipping pip."
+fi
 
 # Ensure runtime directories exist
 mkdir -p logs cache

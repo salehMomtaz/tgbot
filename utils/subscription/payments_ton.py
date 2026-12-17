@@ -27,7 +27,7 @@ import urllib.parse
 
 import config
 from .tiers import TIERS
-from .store import set_subscription
+from .store import credit_subscription_payment
 
 log = logging.getLogger(__name__)
 
@@ -98,7 +98,7 @@ def verify_ton_payment(user_id: int, tier: str) -> tuple[bool, str]:
     if needed <= 0:
         return False, "TON price not set for this tier"
 
-    from utils.gate import load_database, save_database
+    from utils.gate import load_database
     db = load_database()
     used = set(db.get("sub_used_tx", []))
 
@@ -135,16 +135,13 @@ def verify_ton_payment(user_id: int, tier: str) -> tuple[bool, str]:
         text = _decode_ton_text(str(text))
         # memo should be user_id digits
         if text == str(user_id):
-            # The transaction list was fetched over the network (up to 15s).
-            # Re-read before marking used so a concurrent quota/subscription
-            # write is not overwritten by this pre-network snapshot.
-            db = load_database()
-            used_now = set(db.get("sub_used_tx", []))
-            if tx_id in used_now:
+            # Re-read and credit+mark-used atomically after the network fetch;
+            # a duplicate tx returns None (continue scanning/test again).
+            entry = credit_subscription_payment(
+                user_id, tier, duration_days=t["duration_days"],
+                granted_by="ton", price_stars=0, tx=tx_id)
+            if entry is None:
                 continue
-            db.setdefault("sub_used_tx", []).append(tx_id)
-            save_database(db)
-            set_subscription(user_id, tier, duration_days=t["duration_days"], granted_by="ton", price_stars=0, tx=tx_id)
             return True, f"✅ TON payment verified ({ton_val} TON) — {tier} activated!"
     return False, "No matching TON transaction found yet. Make sure you sent exactly with memo = your user ID, then tap Verify again in 30s."
 

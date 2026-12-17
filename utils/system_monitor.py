@@ -3,8 +3,7 @@
 Spawner for the standalone Go system monitor (cmd/tgbot-monitor).
 
 The actual monitor is a static Go binary (built by install.sh into
-``build/tgbot-monitor``) — see docs/INFRA.md and
-docs/INFRA.md for why. This module exists ONLY to give
+``build/tgbot-monitor``) — see docs/ARCHITECTURE.md. This module exists ONLY to give
 main.py a hook to launch it: it finds the binary, checks whether an instance is
 already alive (pidfile written by the Go process + a /proc cmdline scan), and
 forks it detached so it survives the bot's crash/restart.
@@ -31,6 +30,30 @@ def _go_binary() -> str:
     return _GO_BIN
 
 
+def _pid_is_monitor(pid: int) -> bool:
+    """True when *pid* is alive AND its argv0 is the tgbot-monitor binary.
+
+    ``os.kill(pid, 0)`` alone treats a recycled PID as our monitor and
+    suppresses the real spawn forever. Read /proc/<pid>/cmdline on Linux;
+    without /proc fall back to the existence probe.
+    """
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            raw = f.read()
+    except OSError:
+        if os.path.isdir("/proc"):
+            return False
+        try:
+            os.kill(pid, 0)
+            return True
+        except OSError:
+            return False
+    if not raw:
+        return False
+    argv0 = raw.split(b"\x00", 1)[0]
+    return b"tgbot-monitor" in argv0
+
+
 def is_running() -> bool:
     """True if a system monitor instance is alive.
 
@@ -44,8 +67,8 @@ def is_running() -> bool:
         try:
             with open(pidfile, "r", encoding="utf-8") as f:
                 pid = int(f.read().strip())
-            os.kill(pid, 0)  # signal 0 = existence probe, no signal sent
-            return True
+            if pid > 0 and _pid_is_monitor(pid):
+                return True
         except (OSError, ValueError, IOError):
             pass
 

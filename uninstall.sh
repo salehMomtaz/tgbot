@@ -104,6 +104,43 @@ else
     log "bgutil-provider/ not present — skipping."
 fi
 
+# 2b. XChat bridge node_modules/ (npm install; recorded in the manifest)
+NODE_MODULES_DIR=""
+if [[ -f "$MANIFEST" ]]; then
+    NODE_MODULES_DIR="$(grep -m1 '^xchat-npm:' "$MANIFEST" | cut -d: -f2- || true)"
+fi
+if [[ -z "$NODE_MODULES_DIR" && -d "node_modules" ]]; then
+    NODE_MODULES_DIR="$PROJECT_DIR/node_modules"
+fi
+if [[ -n "$NODE_MODULES_DIR" && -d "$NODE_MODULES_DIR" ]]; then
+    if ask "Remove XChat bridge node_modules ($NODE_MODULES_DIR)?"; then
+        rm -rf "$NODE_MODULES_DIR"
+        log "Removed XChat bridge node_modules."
+    fi
+else
+    log "XChat bridge node_modules/ not present — skipping."
+fi
+
+# 2c. Playwright Chromium cache created by install.sh's cookie-refresher setup.
+PW_CACHES=()
+_pw_root="${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright"
+if [[ -d "$_pw_root" ]]; then PW_CACHES+=("$_pw_root"); fi
+if [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
+    _sudo_home="$(getent passwd "$SUDO_USER" | cut -d: -f6)"
+    _pw_user="${_sudo_home}/.cache/ms-playwright"
+    if [[ "$_pw_user" != "$_pw_root" && -d "$_pw_user" ]]; then
+        PW_CACHES+=("$_pw_user")
+    fi
+fi
+if [[ "${#PW_CACHES[@]}" -gt 0 ]]; then
+    if ask "Remove Playwright Chromium cache (${PW_CACHES[*]})?"; then
+        for _pw_dir in "${PW_CACHES[@]}"; do rm -rf "$_pw_dir"; done
+        log "Removed Playwright Chromium cache."
+    fi
+else
+    log "Playwright Chromium cache not present — skipping."
+fi
+
 # 3. venv/
 if [[ -d "venv" ]]; then
     if ask "Remove venv/ (Python virtual environment)?"; then

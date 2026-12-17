@@ -2,6 +2,7 @@
 import os
 import re
 import asyncio
+import urllib.parse
 import yt_dlp
 
 
@@ -30,3 +31,31 @@ async def search_ytdlp_flat(query: str, max_results: int) -> list:
             return ydl.extract_info(f"ytsearch{max_results}:{query}", download=False)
     info = await loop.run_in_executor(None, extract)
     return info.get('entries', [])
+
+
+async def search_youtube_channel(channel: str, query: str, max_results: int = 5) -> list:
+    """Search *query* inside one YouTube channel's own search tab.
+
+    The old implementation passed ``"@channel query"`` to global ``ytsearch``,
+    which returned videos from any channel.  ``/@handle/search?query=...`` is
+    the real channel-scoped search page and yt-dlp flat-extracts it.
+    """
+    import config
+    handle = (channel or "").strip().lstrip("@")
+    url = (f"https://www.youtube.com/@{urllib.parse.quote(handle, safe='')}"
+           f"/search?query={urllib.parse.quote(query, safe='')}")
+    loop = asyncio.get_running_loop()
+
+    def extract():
+        ydl_opts = {
+            'quiet': True,
+            'extract_flat': True,
+            'skip_download': True,
+            'playlistend': max_results,
+            'proxy': getattr(config, 'YTDLP_PROXY', None),
+        }
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            return ydl.extract_info(url, download=False)
+
+    info = await loop.run_in_executor(None, extract)
+    return (info or {}).get('entries', [])[:max_results]

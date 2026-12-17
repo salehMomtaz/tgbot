@@ -577,7 +577,7 @@ def _video_upload_kwargs(file_path: str) -> dict:
     }
 
 
-def _x_media_payload_ok(data: bytes, is_photo: bool) -> bool:
+def _x_media_payload_ok(data: bytes, is_photo: bool, media_type: int | None = None) -> bool:
     """Validate a fetched CDN payload by MAGIC BYTES, never by size — X serves
     legitimately tiny images (a 133-byte solid PNG is a real photo). Reject only
     when the bytes are neither a real image nor a real mp4, or are an HTML
@@ -590,6 +590,16 @@ def _x_media_payload_ok(data: bytes, is_photo: bool) -> bool:
     lower = data[:256].lstrip().lower()
     if lower.startswith(b"<html") or lower.startswith(b"<!doctype"):
         return False
+    if media_type is not None:
+        try:
+            media_type = int(media_type)
+        except (TypeError, ValueError):
+            media_type = None
+    if media_type in (4, 5, 6):
+        # Audio/file/SVG DM attachments have their own containers (m4a/mp3,
+        # arbitrary files, SVG XML). Only the HTML-interstitial rejection is
+        # meaningful here.
+        return bool(data)
     return img_ok if is_photo else (mp4_ok or img_ok)
 
 

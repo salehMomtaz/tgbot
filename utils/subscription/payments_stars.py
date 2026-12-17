@@ -20,8 +20,7 @@ import urllib.parse
 
 import config
 from .tiers import TIERS
-from .store import set_subscription
-from utils.gate import load_database, save_database
+from .store import credit_subscription_payment
 
 log = logging.getLogger(__name__)
 
@@ -153,18 +152,15 @@ async def handle_successful_payment(client, message) -> None:
         log.warning("Underpaid Stars: %s < %s", amount, t["price_stars"])
         return
     charge_id = getattr(pay, "provider_payment_charge_id", "") or getattr(pay, "telegram_payment_charge_id", "")
-    if charge_id:
-        # Telegram may redeliver successful_payment. Credit a given Stars
-        # charge exactly once; re-running set_subscription would extend the
-        # expiry again for the same payment.
-        db = load_database()
-        used = db.setdefault("sub_used_tx", [])
-        if charge_id in used:
-            log.info("Ignoring duplicate Stars charge %s for user %s", charge_id, actual_uid)
-            return
-        used.append(charge_id)
-        save_database(db)
-    set_subscription(actual_uid, tier, duration_days=t["duration_days"], granted_by="stars", price_stars=amount, tx=charge_id)
+    # Telegram may redeliver successful_payment. Credit the charge and record
+    # it in sub_used_tx in one DB write so a crash cannot consume a charge
+    # without granting the plan (or extend twice on redelivery).
+    entry = credit_subscription_payment(
+        actual_uid, tier, duration_days=t["duration_days"],
+        granted_by="stars", price_stars=amount, tx=charge_id)
+    if entry is None:
+        log.info("Ignoring duplicate Stars charge %s for user %s", charge_id, actual_uid)
+        return
     try:
         await message.reply_text(f"✅ Payment received! **{t['label']}** activated for 30 days.\nDaily limit: **{t['daily_limit']}** downloads.")
     except Exception:

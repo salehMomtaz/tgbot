@@ -48,7 +48,7 @@ memory snapshots or progress logs. `apiDocuments/` is a raw API dump and
 | Want to change… | Edit |
 |---|---|
 | config / env defaults | `config.py`, `.env.example` |
-| download/extract | `utils/downloader/` (`download.py`, `formats.py`, `cookies.py`, `sizing.py`, `errors.py`, `playlists.py`, `supported_sites.py`, `instagram_post.py`, `split.py`, `thumbnails.py`, `tiktok_photo.py`, `url_normalize.py`) |
+| download/extract | `utils/downloader/` (`download.py`, `formats.py`, `cookies.py`, `sizing.py`, `errors.py`, `playlists.py`, `supported_sites.py`, `split.py`, `thumbnails.py`, `tiktok_photo.py`, `url_normalize.py`) |
 | upload / split / Premium copy-through | `utils/uploader_handler.py` |
 | cookie snapshots, merge, history | `utils/cookie_manager.py`, `cookie_history.py`; shared Netscape line parser `utils/netscape.py` |
 | PO provider | `utils/pot_provider.py` |
@@ -170,6 +170,8 @@ reason matters more than preserving the wording. Historical evidence is in
     every instagram.com URL; `extract_formats` / `download_media` refuse IG;
     the link path calls `deliver_instagram_link_native` (highest rendition, no
     format keyboard). Never give the IG jar to yt-dlp.
+    The old yt-dlp IG photo extractor (`utils/downloader/instagram_post.py`)
+    and its dead no-auth→cookies ladder branches were removed 2026-12-17.
 17. **Instagram session hard rules** (operator, do not weaken):
     one authenticated client/session path (`direct_ig_session.json` is the ONE
     device identity; never recreate `friend_media_ig_session.json` or a
@@ -218,6 +220,11 @@ reason matters more than preserving the wording. Historical evidence is in
     info=`{sender_id}:{message_id}`, 32). Keep the home-page viewer-id
     fallback (`client.user = me` from `account.viewer()` when emusks' login
     cannot parse the template) and the twikit `/i/jf` transaction-host patch.
+    The bridge pages the full inbox and message-requests tray (deduped by
+    conversationId) and emits numeric `media_type` on every media line
+    (1 image, 2 gif, 3 video, 4 audio, 5 file, 6 svg); Python dispatches
+    photo/animation/video/audio/document, with `is_photo` fallback for legacy
+    lines. The bridge-first worker branch honors `wait_if_stopped()` too.
     `DIRECT_FORWARD_PROXY` has a circuit breaker; do not turn a dead proxy
     into an X outage. Regression: `tests/test_x_removed.py`,
     `test_xchat_bridge_identity.py`.
@@ -274,6 +281,20 @@ reason matters more than preserving the wording. Historical evidence is in
     `.opencode/memory` ignored. Cookie history stores fingerprints only.
     `database.json` writes are atomic temp+fsync+replace; never revert to
     plain `open('w')` (it once wiped whitelists on a crash).
+27. **Execution-time quota reservations.** `utils/subscription/quota.py` owns
+    `try_consume_quota()` (atomic check+increment under `_QUOTA_LOCK`) and
+    `refund_quota()`. Download/native-IG jobs reserve at execution start and
+    refund if nothing was delivered — never reintroduce check-then-increment
+    after success (concurrent handlers could exceed the daily limit). Admin
+    force-join add must require a successful `get_chat()` resolution (a typo
+    would lock the free tier out permanently). `/ytch` must use the channel's
+    own `/@handle/search?query=` tab, not global `ytsearch`. `run.sh` skips
+    `pip install` unless the `venv/.tgbot-requirements.sha256` stamp differs
+    from `requirements.txt` (install.sh writes the stamp); a failed pip run
+    logs and continues with the existing venv instead of restart-looping.
+    Stars/TON must credit the subscription and record `sub_used_tx` in one
+    `store.credit_subscription_payment()` write (a redelivery returns None,
+    never extends twice and never marks a charge spent without granting).
 
 ## Dependency policy
 

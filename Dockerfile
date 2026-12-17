@@ -1,7 +1,7 @@
 # Dockerfile — OPTIONAL / LEGACY.
 #
 # The SUPPORTED way to run this bot is bare-metal via ./install.sh + systemd
-# (see README.md and docs/UBUNTU_VPS_SETUP.md). Docker is kept as an alternative
+# (see README.md and docs/OPERATIONS.md). Docker is kept as an alternative
 # for those who prefer it. This image reproduces what install.sh does: it installs
 # Deno, the Python deps (incl. the yt-dlp PO-token plugin), AND clones + builds the
 # bgutil PO-token provider so YouTube works out of the box.
@@ -40,13 +40,13 @@ RUN pip install --no-cache-dir -r requirements.txt
 # --- 4. Clone + build the bgutil PO-token provider (pinned ref) ---
 # Mirrors install.sh step 5. Builds the native canvas FFI so the provider can
 # solve YouTube's browser-fingerprint challenge. Default YTDLP_POT_PROVIDER_REF
-# in config.py is 1.3.1; override at build time with --build-arg POT_REF=...
+# in config.py is 2.0.2; override at build time with --build-arg POT_REF=...
 #
 # IMPORTANT: we clone into /opt/bgutil-provider (NOT /app/...) because
 # docker-compose.yml bind-mounts the host project dir over /app. Anything we put
 # in /app during the build is shadowed by the bind-mount at runtime; /opt is not,
 # so the provider survives. config.py honors YTDLP_POT_PROVIDER_PATH from env.
-ARG POT_REF=1.3.1
+ARG POT_REF=2.0.2
 ENV YTDLP_POT_PROVIDER_PATH=/opt/bgutil-provider/server
 RUN git clone --single-branch --branch "${POT_REF}" \
         https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git /tmp/bgutil \

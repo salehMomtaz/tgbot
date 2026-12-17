@@ -53,7 +53,6 @@ def test_explicit_client_is_preserved():
 
 
 def test_non_youtube_untouched():
-    opts = _with_client("")
     weird = {"format": "all", "extractor_args": {"tiktok": {"api_hostname": ["x"]}}}
     out = url_normalize._apply_pot_options(dict(weird), "https://www.tiktok.com/embed/1")
     assert out["extractor_args"] == {"tiktok": {"api_hostname": ["x"]}}, out

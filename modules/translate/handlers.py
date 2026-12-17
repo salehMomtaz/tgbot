@@ -2,7 +2,6 @@
 from pyrogram import Client, filters
 from pyrogram.types import Message
 from utils.propagation import stop
-from utils.gate import is_authorized
 from utils.subscription.access import can_use_extras
 from modules.translate.api import google_translate_async
 

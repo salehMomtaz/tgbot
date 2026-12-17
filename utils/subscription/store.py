@@ -199,36 +199,68 @@ def is_subscription_active(user_id: int) -> tuple[bool, dict | None]:
     return True, sub
 
 
+def _apply_subscription(db: dict, user_id: int, tier: str, duration_days: int,
+                        granted_by: str, price_stars: int, tx: str) -> dict:
+    """Apply one subscription credit to an already-loaded *db* (caller holds _LOCK)."""
+    if "subscriptions" not in db:
+        db["subscriptions"] = {}
+    now = int(time.time())
+    until = now + duration_days * 86400
+    # extend if already active with same tier
+    existing = db["subscriptions"].get(str(user_id))
+    if existing and existing.get("until", 0) > now:
+        # extend from existing expiry
+        until = existing["until"] + duration_days * 86400
+    entry = {
+        "tier": tier,
+        "since": existing["since"] if existing else now,
+        "until": until,
+        "granted_by": granted_by,
+        "price_stars": price_stars,
+        "tx": tx,
+    }
+    db["subscriptions"][str(user_id)] = entry
+    # auto-remove from blacklist (invariant: whitelist/subscription removes blacklist)
+    if "blacklisted" in db and user_id in db["blacklisted"]:
+        db["blacklisted"].remove(user_id)
+    # ensure authorized (whitelist) when subscribed
+    if "authorized" not in db:
+        db["authorized"] = []
+    if user_id not in db["authorized"]:
+        db["authorized"].append(user_id)
+    return entry
+
+
 def set_subscription(user_id: int, tier: str, duration_days: int = 30, granted_by: str = "payment", price_stars: int = 0, tx: str = "") -> dict:
     from utils.gate import load_database, save_database
     with _LOCK:
         db = load_database()
-        if "subscriptions" not in db:
-            db["subscriptions"] = {}
-        now = int(time.time())
-        until = now + duration_days * 86400
-        # extend if already active with same tier
-        existing = db["subscriptions"].get(str(user_id))
-        if existing and existing.get("until", 0) > now:
-            # extend from existing expiry
-            until = existing["until"] + duration_days * 86400
-        entry = {
-            "tier": tier,
-            "since": existing["since"] if existing else now,
-            "until": until,
-            "granted_by": granted_by,
-            "price_stars": price_stars,
-            "tx": tx,
-        }
-        db["subscriptions"][str(user_id)] = entry
-        # auto-remove from blacklist (invariant: whitelist/subscription removes blacklist)
-        if "blacklisted" in db and user_id in db["blacklisted"]:
-            db["blacklisted"].remove(user_id)
-        # ensure authorized (whitelist) when subscribed
-        if "authorized" not in db:
-            db["authorized"] = []
-        if user_id not in db["authorized"]:
-            db["authorized"].append(user_id)
+        entry = _apply_subscription(db, user_id, tier, duration_days,
+                                    granted_by, price_stars, tx)
+        save_database(db)
+        return entry
+
+
+def credit_subscription_payment(user_id: int, tier: str, duration_days: int,
+                                granted_by: str, price_stars: int, tx: str) -> dict | None:
+    """Credit a payment and mark its charge used in ONE database write.
+
+    Payment redelivery used to race the separate mark-used and
+    ``set_subscription`` writes: a crash between them left the money marked
+    spent with no plan, and a concurrent writer could overwrite one of the
+    two maps. Both changes now happen under the same lock/load/save; a
+    duplicate tx returns None so the caller can ignore the redelivery.
+    """
+    from utils.gate import load_database, save_database
+    with _LOCK:
+        db = load_database()
+        used = db.setdefault("sub_used_tx", [])
+        if tx and tx in used:
+            return None
+        entry = _apply_subscription(db, user_id, tier, duration_days,
+                                    granted_by, price_stars, tx)
+        if tx:
+            used.append(tx)
         save_database(db)
         return entry
 

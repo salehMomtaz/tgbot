@@ -121,8 +121,10 @@ def _proxy_for_jar(cookie_path: str) -> str | None:
     base = os.path.basename(cookie_path)
     if base not in _PROXY_BOUND_JARS:
         return None
-    proxy = (getattr(config, "DIRECT_FORWARD_PROXY", None)
-             or getattr(config, "PROXY_URL", None))
+    # Only the dedicated DM proxy counts here. The DM workers themselves never
+    # use the generic download PROXY_URL; falling back to it refreshed a
+    # session from a different egress than its API/MQTT traffic.
+    proxy = getattr(config, "DIRECT_FORWARD_PROXY", None)
     if not proxy:
         return None
     if base == "xcookies.txt":
@@ -225,7 +227,10 @@ async def _refresh_one(cookie_path: str, url: str, wait_hint: str = None,
             # from a CZ datacenter.
             try:
                 from utils import ig_geo
-                _locale = ig_geo.resolve()["locale"]
+                # resolve() may do two 8s HTTP lookups on a cache miss; never
+                # block the event loop (and the rest of the bot) for that.
+                _geo = await asyncio.get_running_loop().run_in_executor(None, ig_geo.resolve)
+                _locale = _geo["locale"]
             except Exception:
                 _locale = "en_US"
             context = await browser.new_context(
@@ -500,7 +505,7 @@ async def refresh_all_cookies_sequential():
         # whole 24h refresh cycle.
         await wait_if_stopped()
         try:
-            ok = await _refresh_one(cookie_path, url, hint, allowed)
+            await _refresh_one(cookie_path, url, hint, allowed)
             # Small pause between sites to avoid hammering and to let swap settle
             await asyncio.sleep(5)
             # Log result is already in _refresh_one

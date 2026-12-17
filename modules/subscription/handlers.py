@@ -58,8 +58,6 @@ def _tiers_keyboard() -> InlineKeyboardMarkup:
 
 
 def _ton_pay_keyboard(tier: str) -> InlineKeyboardMarkup:
-    t = TIERS.get(tier, {})
-    addr = TON_ADDRESS or "— not configured —"
     # Show address; user must send with memo = user_id
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("🔄 I sent it — Verify", callback_data=f"sub:verify:{tier}")],

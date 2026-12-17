@@ -50,7 +50,7 @@ Provisioning notes:
 
 Required `.env` values: `API_ID`, `API_HASH`, `BOT_TOKEN`, `SYSTEM_CREATOR_ID`, and a private `LOG_CHANNEL_ID` with the bot as an admin that can post. The bot refuses to start with `LOG_CHANNEL_ID=0`. `DOMAIN`, `SSL_CERT_PATH`, `SSL_KEY_PATH` are optional; port 8080 is fixed. After startup, send `/start` or `console` to the bot from the creator account, open the Admin Console, and upload cookies / configure the PO provider there.
 
-`./uninstall.sh [--yes]` reverses provisioning (units, provider, venv, Deno, swap, canvas libs, certbot hook). It deliberately leaves `.env`, `database.json`, `logs/`, `cache/`, and cookies untouched. Keep `.env` and cookies backed up separately; see §8.
+`./uninstall.sh [--yes]` reverses provisioning (units, provider, venv, Deno, swap, canvas libs, certbot hook, and the manifest-recorded XChat `node_modules`/Playwright browser cache). It deliberately leaves `.env`, `database.json`, `logs/`, `cache/`, and cookies untouched. Keep `.env` and cookies backed up separately; see §8.
 
 ## 2. Service lifecycle, logs and deploy
 
@@ -81,7 +81,7 @@ ssh czech 'cd /home/dev/opencode/tgbot && git pull --ff-only && git log -1 --one
 ssh czech 'sudo systemctl restart tgbot'
 ```
 
-Never rsync/copy `.env`, cookies, session files, caches, or `direct_forward_state.json`. Docs-only changes need no restart; code, requirements, `.env`, or unit changes do. `run.sh` re-runs `pip install -r requirements.txt` on every start, so a requirements change applies on restart. Do not edit rendered `/etc/systemd/system/tgbot.service` by hand; change `deploy/tgbot.service` and re-run `install.sh`.
+Never rsync/copy `.env`, cookies, session files, caches, or `direct_forward_state.json`. Docs-only changes need no restart; code, requirements, `.env`, or unit changes do. `run.sh` installs requirements only when the sha256 of `requirements.txt` differs from `venv/.tgbot-requirements.sha256` (written by `install.sh`/successful pip), so restarts do not depend on PyPI being reachable; a changed requirements file triggers one `pip install` on the next start. Do not edit rendered `/etc/systemd/system/tgbot.service` by hand; change `deploy/tgbot.service` and re-run `install.sh`.
 
 The standalone monitor samples `/proc` every 15 s, sends a `#system` report every 15 minutes, and warns when CPU/RAM/disk exceed 80%; it keeps reporting while `tgbot` is down. `tgbot-monitor.service` is installed but not auto-enabled by `install.sh`; enable it on a new box. The bot also tries to spawn a detached monitor when the unit is absent; the systemd unit is what survives reboot.
 
@@ -128,7 +128,7 @@ How a change is applied:
 | Change | Apply |
 |---|---|
 | Manual `.env` edit | Restart `tgbot`; `run.sh`/`config.py` read it at startup. |
-| `requirements.txt` change | Restart `tgbot` (`run.sh` runs `pip install -r`); verify `pip check`. |
+| `requirements.txt` change | Restart `tgbot` (`run.sh` runs `pip install -r` because the hash stamp changed); verify `pip check`. |
 | `deploy/*.service` change | Re-run `./install.sh` (or copy/render carefully), `daemon-reload`, restart. |
 | Admin → Direct-Forward enable | Writes `.env` and auto-restarts. Disable takes effect on the next restart. |
 | Admin → IG Auth | Off stops the IG worker at its next check; on writes `.env` and auto-restarts. |
@@ -240,7 +240,7 @@ Checklist before pressing “enable”:
 - **One device identity:** `direct_ig_session.json` is the one persisted Android identity for DM, native link delivery, Friend Media and MQTT. Same account + fresh jar: keep it. Different account (`ds_user_id` mismatch): do not reuse it; archive/move the old file before minting so the fresh account gets its own device. Never recreate `friend_media_ig_session.json`, a second `IGClient()`, or a second MQTT client.
 - **No auto-login:** a login is allowed only after the jar's `sessionid` value changes (or via the deliberate mint). mtime changes, other rotated cookies, restarts and transient timeouts are never login triggers. Auth rejection/challenge arms the latch; transient network errors do not.
 - **Identity coherence:** after every `load_settings()` / `login_by_sessionid()`, `apply_identity()` re-applies geo, the Chrome-136 public UA, transport and app version. Echo headers are captured/replayed; shortcodes decode locally; challenge auto-resolution stays disabled.
-- **Geo:** auto-detected from the egress IP (`ipinfo.io`, `ip-api.com` fallback, cached 7 days in `cache/ig_geo.json`); explicit `IG_DIRECT_*` values override one field each. Do not leave US headers on a CZ connection. Keep the browser/app and bot on the same egress when possible.
+- **Geo:** auto-detected from the egress IP (`ipinfo.io`, `ip-api.com` fallback, cached 7 days in `cache/ig_geo.json`); explicit `IG_DIRECT_*` values override one field each. A failed live lookup is negatively cached for 30 minutes (last good / fallback values stay in use), and detection is offloaded to the executor from the worker/refresher so its two 8 s HTTP probes never block the event loop. Do not leave US headers on a CZ connection. Keep the browser/app and bot on the same egress when possible.
 - **Proxy:** one **stable** residential proxy per account, close to the account's home region; never per-request rotation. `DIRECT_FORWARD_PROXY` covers authenticated API/MQTT and the mint; `IG_CDN_DIRECT=true` sends signed CDN bytes direct. Use `ig_proxy_preflight.py` before minting; replace a dead sticky session with a new sticky session of the same country, not a different country. Sticky sessions can expire (the current provider uses ~7-day sessions).
 - **What the DM proxy covers:** `DIRECT_FORWARD_PROXY` is for authenticated fetches/API/MQTT (and the IG mint), not bulk media. X tweet downloads use yt-dlp (`YTDLP_PROXY`, unset → direct); X DM attachments use a direct throwaway client; the XChat bridge runs direct; IG CDN is direct when `IG_CDN_DIRECT=true`. The cookie refresher uses the DM proxy only for the IG/X jars (X falls back direct while its breaker is open).
 - **MQTT (optional):** `IG_DIRECT_MQTT_ENABLED=true` reuses the **same** authenticated client, never logs in, retries at most `IG_DIRECT_MQTT_MAX_RECONNECTS`, then falls back to the jittered poll. The old independent MQTT client is gone.

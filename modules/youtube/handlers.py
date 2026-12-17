@@ -12,9 +12,12 @@ from utils.propagation import stop
 
 import config
 from utils.shared import queue
-from utils.gate import is_authorized
 from utils.subscription.access import can_use_extras
-from modules.youtube.scraper import clean_vtt_subtitles, search_ytdlp_flat
+from modules.youtube.scraper import (
+    clean_vtt_subtitles,
+    search_ytdlp_flat,
+    search_youtube_channel,
+)
 
 
 def register_youtube_handlers(app: Client, premium_app: Client | None = None):
@@ -116,8 +119,7 @@ def register_youtube_handlers(app: Client, premium_app: Client | None = None):
         status = await message.reply_text(f"🔍 Searching `{query}` inside `{channel}`...")
         try:
             clean_channel = channel if channel.startswith("@") else f"@{channel}"
-            search_q = f"{clean_channel} {query}"
-            entries = await search_ytdlp_flat(search_q, 5)
+            entries = await search_youtube_channel(clean_channel, query, 5)
             if not entries:
                 await status.edit_text("ℹ️ No matching videos found.")
                 stop(message)

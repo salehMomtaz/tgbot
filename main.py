@@ -132,7 +132,6 @@ def setup_system_logger():
                 handler.setFormatter(channel_formatter)
                 handler.setLevel(logging.INFO)
                 def _tg_filter(record):
-                    name = (getattr(record, "name", "") or "").lower()
                     try:
                         msg = record.getMessage()
                     except Exception:

@@ -115,8 +115,6 @@ def test_tiktok_photo_url_detection():
 def test_deliver_tiktok_photo_sends_slides_then_audio():
     """Slides carry caption A then relay info B; the soundtrack is a separate
     follow-up message (the feature the operator asked for)."""
-    import tempfile
-    import types
     from utils.downloader import tiktok_photo as tp
 
     calls = []

@@ -218,29 +218,35 @@ def register_admin_handlers(app: Client):
 
         # 1e. Subscription free-form states (must be handled before the telegram-ID gate)
         # Helper to parse a channel identifier (id or @username) via Telegram API
-        async def _parse_channel_input(txt: str):
+        async def _parse_channel_input(txt: str, require_resolved: bool = False):
             txt = txt.strip()
             cid, cuser = 0, ""
             if txt.startswith("@"):
                 cuser = txt.strip()
-                try:
-                    chat = await client.get_chat(cuser)
-                    cid = int(getattr(chat, "id", 0) or 0)
-                except Exception:
-                    cid = 0
             else:
                 try:
                     cid = int(txt)
                     if not (-9999999999999 <= cid <= 9999999999999):
                         raise ValueError
-                except Exception:
+                except ValueError:
                     # bare username without @
                     cuser = "@" + txt.lstrip("@")
-                    try:
-                        chat = await client.get_chat(cuser)
-                        cid = int(getattr(chat, "id", 0) or 0)
-                    except Exception:
-                        cid = 0
+            if not cid and not cuser:
+                return 0, ""
+            # Resolve BOTH username and numeric input through Telegram. A
+            # numeric typo used to pass straight through (stored as a permanent
+            # member-check failure); remove keeps raw input as a fallback so an
+            # old entry can still be deleted if the bot cannot see it.
+            try:
+                chat = await client.get_chat(cid if cid else cuser)
+                resolved = int(getattr(chat, "id", 0) or 0)
+                if resolved:
+                    cid = resolved
+                elif require_resolved:
+                    cid = 0
+            except Exception:
+                if require_resolved:
+                    return 0, cuser
             return cid, cuser
 
         if state in ("waiting_for_sub_channel", "waiting_for_sub_channel_add"):
@@ -258,9 +264,17 @@ def register_admin_handlers(app: Client):
                 await log_event("💳 **Admin:** All force-join channels cleared.")
                 message.stop_propagation()
                 return
-            cid, cuser = await _parse_channel_input(txt)
-            if not cid and not cuser:
-                await message.reply_text("❌ Could not parse channel. Send @username or numeric ID.", reply_markup=back_markup)
+            cid, cuser = await _parse_channel_input(txt, require_resolved=True)
+            # Require a successful Telegram lookup: storing an unresolved
+            # @typo permanently fails check_all_channels and locks the free
+            # tier out until an admin removes it.
+            if not cid:
+                await message.reply_text(
+                    "❌ Could not resolve that channel. Check the @username/numeric "
+                    "ID (the bot must be able to see the channel), or send another "
+                    "channel one at a time.",
+                    reply_markup=back_markup,
+                )
                 message.stop_propagation()
                 return
             from utils.subscription.store import add_channel as _add_ch

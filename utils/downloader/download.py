@@ -8,10 +8,9 @@ import os
 import yt_dlp
 import config
 from .cookies import _resolve_jar_path
-from .url_normalize import normalize_url, _apply_pot_options
+from .url_normalize import normalize_url, _apply_pot_options, host_matches
 from .sizing import required_merge_headroom, _ensure_disk_space
 from .errors import _classify_ytdl_error
-from .instagram_post import register_instagram_extractor
 from .thumbnails import (
     _find_thumbnail_file,
     convert_thumbnail_to_jpeg,
@@ -22,16 +21,8 @@ from utils.filenames import MAX_TITLE_BYTES
 
 
 def _ydl(opts) -> yt_dlp.YoutubeDL:
-    """``yt_dlp.YoutubeDL`` with our Instagram extractor registered.
-
-    Instagram's post duration only reaches ``info['duration']`` through our
-    subclass (upstream reads a GraphQL field Instagram no longer sends), so
-    every extraction/download attempt in this module must use this factory.
-    Harmless for non-Instagram URLs — it just replaces the "Instagram" key.
-    """
-    ydl = yt_dlp.YoutubeDL(opts)
-    register_instagram_extractor(ydl)
-    return ydl
+    """Factory kept as the single construction point for downloader options."""
+    return yt_dlp.YoutubeDL(opts)
 
 
 # Hard cap on the byte length of a title's contribution to an on-disk filename.
@@ -84,7 +75,7 @@ def download_media(url: str, format_id: str | None = None, format_type: str = 'v
     # HARD GUARD (2026-11-10): Instagram is instagrapi-only. yt-dlp must never
     # be used for an Instagram URL — not even anonymously. Native delivery lives
     # in modules/direct_forward/instagram.py.
-    if "instagram.com" in (url or "").lower():
+    if host_matches(url, ("instagram.com",)):
         raise RuntimeError(
             "Instagram is instagrapi-only: yt-dlp must not download Instagram "
             "URLs (native delivery handles them).")
@@ -99,14 +90,9 @@ def download_media(url: str, format_id: str | None = None, format_type: str = 'v
     if site_jar and not cookie_manager.has_real_cookie_lines(site_jar):
         site_jar = None
 
-    # Instagram: skip cookies at download time too. extract_formats already
-    # proved no-auth works; stale/expired sessions trigger HTTP 400 even when
-    # downloading, not just during metadata extraction. Only retry with
-    # cookies when yt-dlp returns HTTP 400 on a no-auth attempt (login-wall).
-    # TikTok embed URLs (yt-dlp#17403): embed page doesn't need cookies
-    is_instagram = "instagram.com" in url.lower()
+    # TikTok embed URLs (yt-dlp#17403): the embed page doesn't need cookies.
     is_tiktok_embed = "tiktok.com/embed/" in url.lower()
-    use_cookies_now = bool(site_jar) and not is_instagram and not is_tiktok_embed
+    use_cookies_now = bool(site_jar) and not is_tiktok_embed
     cookie_path = None
 
     # Conservative disk check: reserve the 2x-merge peak headroom for the
@@ -192,17 +178,10 @@ def download_media(url: str, format_id: str | None = None, format_type: str = 'v
                 progress_fn(downloaded, total)
         ydl_opts['progress_hooks'] = [ytdl_hook]
 
-    # Instagram cookies can be stale or flagged even when extraction worked via
-    # no-auth: downloads fail with HTTP 400 on "Video info extraction failed".
-    # If we're on Instagram and cookies exist, try no-auth first on a 400 (most
-    # reels), then retry with cookies when the post genuinely requires login.
-    # For non-Instagram URLs this flag is irrelevant (cookies are already used).
-    #
     # Cookie bookkeeping: `snap_in_play` is the snapshot attached to the CURRENT
     # yt-dlp attempt. On success it is merged back (rotation captures fresh
     # session cookies); on failure it is discarded and, when the error smells
     # like an auth failure, recorded against the jar for the admin watchdog.
-    instagram_has_cookies = bool(is_instagram and site_jar)
     snap_in_play = cookie_path  # None unless the first attempt authenticates
     last_attempt_error: str | None = None
     info = None
@@ -231,63 +210,13 @@ def download_media(url: str, format_id: str | None = None, format_type: str = 'v
             except Exception as e2:
                 last_attempt_error = str(e2)
 
-        # Instagram-specific HTTP 400 paths.
-        # Case A: we sent cookies and Instagram returned 400 → the session is
-        #   stale/flagged. Retry without cookies (reels work anonymously).
-        elif is_instagram and use_cookies_now and "http error 400" in error_msg:
-            cookie_manager.commit(snap_in_play, success=False, error_text=last_attempt_error)
-            snap_in_play = None
-            retry_opts = dict(ydl_opts)
-            retry_opts.pop('cookiefile', None)
-            try:
-                with _ydl(retry_opts) as ydl:
-                    info = ydl.extract_info(url, download=True)
-            except Exception as e2:
-                last_attempt_error = str(e2)
-
-        # Case B: we skipped cookies but Instagram refused the fetch → the post
-        #   needs login. Two refusals mean login-wall here: an explicit HTTP 400
-        #   on the private/web API, and the audience gate — "This content isn't
-        #   available to everyone: It can't be seen by certain audiences." —
-        #   which Instagram serves INSTEAD of a 400 for follower/age-restricted
-        #   media. Without this match the ladder never escalated to cookies and
-        #   every audience-restricted reel degraded to a preview image even
-        #   though the logged-in session could see it (2026-09-04 report).
-        elif instagram_has_cookies and (
-            "http error 400" in error_msg
-            or "available to everyone" in error_msg
-            or "certain audiences" in error_msg
-        ):
-            snap_in_play = cookie_manager.acquire(site_jar)
-            if snap_in_play is None:
-                # The jar vanished between extract and download (admin replaced
-                # it, refresher in flight). Record the auth signal against the
-                # jar path directly — an invisible no-auth retry would surface
-                # the same login-wall text with no bookkeeping at all.
-                cookie_manager.record_auth_failure(site_jar, last_attempt_error or error_msg)
-                retry_opts = dict(ydl_opts)
-                retry_opts.pop('cookiefile', None)
-                try:
-                    with _ydl(retry_opts) as ydl:
-                        info = ydl.extract_info(url, download=True)
-                except Exception as e2:
-                    last_attempt_error = str(e2)
-            retry_opts = dict(ydl_opts)
-            if snap_in_play:
-                retry_opts['cookiefile'] = snap_in_play
-            try:
-                with _ydl(retry_opts) as ydl:
-                    info = ydl.extract_info(url, download=True)
-            except Exception as e2:
-                last_attempt_error = str(e2)
-
         # TikTok's anti-bot interstitial fails stochastically between attempts
         # — two retries (no-auth, then cookies again) convert most transient
         # failures. Sensitive/NSFW content requires cookies, so the no-auth
         # retry alone is not enough.
         # NOTE: As of Aug 2026, TikTok's challenge solver in yt-dlp is broken
         # (issue #17403). Retries may not help if the challenge format changed.
-        if info is None and "tiktok.com" in url.lower():
+        if info is None and host_matches(url, ("tiktok.com",)):
             if snap_in_play:
                 cookie_manager.commit(snap_in_play, success=False)
                 snap_in_play = None

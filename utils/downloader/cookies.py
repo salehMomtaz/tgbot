@@ -166,8 +166,6 @@ def _site_cookie_context(url: str) -> tuple[str, str]:
     bot actually tried to use for that site."""
     if host_matches(url, ("youtube.com", "youtu.be")):
         return ("YouTube/Google", config.YT_COOKIES)
-    if host_matches(url, ("instagram.com",)):
-        return ("Instagram", config.IG_COOKIES)
     if host_matches(url, ("tiktok.com",)):
         return ("TikTok", config.TT_COOKIES)
     if host_matches(url, ("twitter.com", "x.com")):

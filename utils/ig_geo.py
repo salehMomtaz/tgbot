@@ -32,6 +32,11 @@ logger = logging.getLogger(__name__)
 
 CACHE_PATH = os.path.join("cache", "ig_geo.json")
 CACHE_TTL_SECONDS = 7 * 24 * 3600
+# After a failed lookup, use the last good answer for this long before trying
+# the network again. Without this every resolve() on a blocked/failed lookup
+# waited for two 8s timeouts — and cookie refresher / worker loops called it
+# repeatedly, freezing the event loop.
+CACHE_FAILURE_RETRY_SECONDS = 30 * 60
 
 # ISO-3166 alpha-2 -> the locale Instagram's app would use.
 _LOCALE = {
@@ -167,23 +172,35 @@ def resolve(force: bool = False) -> dict:
     city, ip, source, detected (bool), overridden (list).
     """
     cached = None if force else _read_cache()
-    if cached and (time.time() - float(cached.get("ts") or 0)) < CACHE_TTL_SECONDS:
-        detected = cached
+    now = time.time()
+    if cached and (now - float(cached.get("ts") or 0)) < CACHE_TTL_SECONDS:
+        detected = dict(cached)
     else:
-        live = _detect_live()
-        if live:
-            detected = dict(live)
-            detected["ts"] = time.time()
-            _write_cache(detected)
+        last_attempt = float(cached.get("last_attempt_ts") or 0) if cached else 0.0
+        may_try = force or not cached or (now - last_attempt) >= CACHE_FAILURE_RETRY_SECONDS
+        if not may_try:
+            # Negative cache: keep using the last good answer (or the fallback)
+            # instead of retrying a failed lookup on every call.
+            detected = dict(cached)
         else:
-            detected = cached or {}
-            if detected:
+            live = _detect_live()
+            if live:
+                detected = dict(live)
+                detected["ts"] = now
+                detected["last_attempt_ts"] = now
+                _write_cache(detected)
+            elif cached:
+                detected = dict(cached)
+                detected["last_attempt_ts"] = now
+                _write_cache(detected)
                 logger.warning("[IG geo] live detection failed — using the cached "
-                               f"country {detected.get('country')}.")
+                               f"country {detected.get('country')} for up to "
+                               f"{CACHE_FAILURE_RETRY_SECONDS // 60} min.")
             else:
                 tz_name, _ = _system_tz()
                 detected = {"country": "US", "city": "", "timezone": tz_name,
-                            "source": "fallback", "ts": 0}
+                            "source": "fallback", "ts": 0, "last_attempt_ts": now}
+                _write_cache(detected)
                 logger.warning("[IG geo] no detection available — falling back to "
                                "US/en_US. Set IG_DIRECT_COUNTRY/TZ explicitly if "
                                "this box is elsewhere.")

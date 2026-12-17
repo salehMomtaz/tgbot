@@ -131,31 +131,6 @@ def build_format_keyboard(cache_id: str, videos: list, audios: list, premium_all
     return InlineKeyboardMarkup(keyboard_rows)
 
 
-# ===========================================================================
-# Instagram photo posts / carousels
-# ===========================================================================
-# yt-dlp cannot see Instagram IMAGES at all (see utils/downloader/instagram_post.py),
-# so a /p/ link whose post contains a photo used to die with "No video formats
-# found" → "The site changed its layout or the URL is malformed." Here the post
-# is enumerated with the extended extractor and delivered natively: photos as a
-# (quote-replied) media group, carousel videos through the normal splitter/
-# uploader so they keep thumbnails, metadata and the 2 GB/4 GB ceilings.
-# Video-ONLY posts still use the yt-dlp format keyboard — no quality loss.
-
-# Telegram caps a media group at 10 items and a photo at 10 MB.
-_MEDIA_GROUP_MAX = 10
-_PHOTO_TELEGRAM_MAX = int(9.5 * 1024 * 1024)
-
-
-def _instagram_post_caption(post: dict) -> tuple[list[str], str]:
-    """Return (relay header lines, post caption) — caption is A, header is B."""
-    head = f"📷 {post.get('title') or 'Instagram post'}"
-    author = (post.get("author") or "").strip()
-    if author:
-        head = f"{head} — @{author}"
-    return [head, f"🔗 {post['url']}"], (post.get("caption") or "").strip()
-
-
 async def deliver_instagram_post(message: Message, status: RichStream, url: str,
                                  custom_filename, user_id: int, reply_to_id: int,
                                  premium_client: Client = None) -> bool:
@@ -173,6 +148,29 @@ async def deliver_instagram_post(message: Message, status: RichStream, url: str,
     if not host_matches(url, ("instagram.com",)):
         return False
 
+    quota_reserved = False
+    quota_denied = False
+    try:
+        from utils.subscription.store import get_settings as _gs_ig
+        if _gs_ig().get("enabled"):
+            from utils.subscription.quota import try_consume_quota
+            quota_denied = not try_consume_quota(user_id)
+            quota_reserved = not quota_denied
+    except Exception:
+        quota_reserved = False
+    if quota_denied:
+        try:
+            await status.close()
+        except Exception:
+            pass
+        try:
+            await message.reply_text(
+                "⏳ Daily limit reached — try again after 00:00 UTC. "
+                "Use /subscription to upgrade.")
+        except Exception:
+            pass
+        return True
+
     try:
         await status.update(thinking="Fetching the Instagram media…")
     except Exception:
@@ -188,7 +186,21 @@ async def deliver_instagram_post(message: Message, status: RichStream, url: str,
         from modules.direct_forward.instagram import deliver_instagram_link_native
         ok = await deliver_instagram_link_native(
             client, chat_id, url, reply_to_message_id=reply_to_id)
+    except asyncio.CancelledError:
+        if quota_reserved:
+            try:
+                from utils.subscription.quota import refund_quota
+                refund_quota(user_id)
+            except Exception:
+                pass
+        raise
     except Exception as e:
+        if quota_reserved:
+            try:
+                from utils.subscription.quota import refund_quota
+                refund_quota(user_id)
+            except Exception:
+                pass
         logger.warning("Instagram native delivery failed for %s: %s", url, e)
         try:
             await send_reply_safe(
@@ -202,13 +214,14 @@ async def deliver_instagram_post(message: Message, status: RichStream, url: str,
         return True  # handled: never fall through to yt-dlp
 
     if ok:
-        try:
-            from utils.subscription.quota import increment_quota as _inc_ig
-            _inc_ig(user_id)
-        except Exception:
-            pass
         await log_event(
             f"🖼 **Instagram link delivered natively:** `{url}` for User `{user_id}`.")
+    elif quota_reserved:
+        try:
+            from utils.subscription.quota import refund_quota
+            refund_quota(user_id)
+        except Exception:
+            pass
     return True
 
 
@@ -267,13 +280,50 @@ async def show_format_selection(message: Message, status: RichStream, url: str, 
         photo_id = tiktok_photo_item_id(canonical)
         if photo_id:
             from modules.direct_forward.common import deliver_tiktok_photo
-            ok = await deliver_tiktok_photo(
-                message._client, message.chat.id, photo_id,
-                [f"🔗 {canonical}"], "",
-                reply_to_message_id=reply_to_id)
+            tt_quota_reserved = False
+            tt_quota_denied = False
+            try:
+                from utils.subscription.store import get_settings as _gs_tt
+                if _gs_tt().get("enabled"):
+                    from utils.subscription.quota import try_consume_quota
+                    tt_quota_denied = not try_consume_quota(user_id)
+                    tt_quota_reserved = not tt_quota_denied
+            except Exception:
+                tt_quota_reserved = False
+            if tt_quota_denied:
+                try:
+                    await status.close()
+                except Exception:
+                    pass
+                try:
+                    await message.reply_text(
+                        "⏳ Daily limit reached — try again after 00:00 UTC. "
+                        "Use /subscription to upgrade.")
+                except Exception:
+                    pass
+                return
+            try:
+                ok = await deliver_tiktok_photo(
+                    message._client, message.chat.id, photo_id,
+                    [f"🔗 {canonical}"], "",
+                    reply_to_message_id=reply_to_id)
+            except Exception:
+                if tt_quota_reserved:
+                    try:
+                        from utils.subscription.quota import refund_quota
+                        refund_quota(user_id)
+                    except Exception:
+                        pass
+                raise
             if ok:
                 await status.close()
                 return
+            if tt_quota_reserved:
+                try:
+                    from utils.subscription.quota import refund_quota
+                    refund_quota(user_id)
+                except Exception:
+                    pass
     except Exception as e:
         logger.warning("TikTok photo delivery crashed for %s: %s", url, e)
         try:
@@ -586,17 +636,27 @@ def register_downloader_handlers(app: Client, premium_app: Client = None):
 
             async def direct_upload_job():
                 # re-check quota at execution time (queue may have waited)
+                reserved = False
+                delivered = False
+                denied = False
                 try:
-                    from utils.subscription.quota import check_quota as _chk
                     from utils.subscription.store import get_settings as _gs
                     if _gs().get("enabled"):
-                        ok, _, _ = _chk(user_id)
-                        if not ok:
-                            await status_msg.edit_text("⏳ Daily limit reached — try again after 00:00 UTC. Use /subscription to upgrade.")
-                            return
+                        from utils.subscription.quota import try_consume_quota
+                        denied = not try_consume_quota(user_id)
+                        reserved = not denied
                 except Exception:
                     pass
-                await status_msg.edit_text("⚡ Starting direct URL download...")
+                if denied:
+                    try:
+                        await status_msg.edit_text("⏳ Daily limit reached — try again after 00:00 UTC. Use /subscription to upgrade.")
+                    except Exception:
+                        pass
+                    return
+                try:
+                    await status_msg.edit_text("⚡ Starting direct URL download...")
+                except Exception:
+                    pass
                 cache_id = str(uuid.uuid4())[:8]
                 task_dir = f"cache/{cache_id}"
                 try:
@@ -628,13 +688,23 @@ def register_downloader_handlers(app: Client, premium_app: Client = None):
                         reply_to_message_id=message.id,
                         premium_allowed=is_premium_user(user_id),
                     )
-                    try:
-                        from utils.subscription.quota import increment_quota as _inc2
-                        _inc2(user_id)
-                    except Exception:
-                        pass
+                    delivered = True
                     await log_event(f"✅ **Direct Upload:** Finished for User `{user_id}` from source `{url}`.")
+                except asyncio.CancelledError:
+                    if reserved and not delivered:
+                        try:
+                            from utils.subscription.quota import refund_quota
+                            refund_quota(user_id)
+                        except Exception:
+                            pass
+                    raise
                 except Exception as e:
+                    if reserved and not delivered:
+                        try:
+                            from utils.subscription.quota import refund_quota
+                            refund_quota(user_id)
+                        except Exception:
+                            pass
                     await status_msg.edit_text(f"❌ Failed to process direct file URL.\nError: `{str(e)}`")
                     await log_event(f"❌ **Direct Upload Error:** Failed on `{url}`. Details: `{str(e)}`")
                 finally:
@@ -720,17 +790,27 @@ def register_downloader_handlers(app: Client, premium_app: Client = None):
 
         async def queued_transfer_job():
             # re-check quota at execution time (priority queue may have waited)
+            reserved = False
+            delivered = False
+            denied = False
             try:
-                from utils.subscription.quota import check_quota as _cq2
                 from utils.subscription.store import get_settings as _gs2
                 if _gs2().get("enabled"):
-                    ok2, _, _ = _cq2(user_id)
-                    if not ok2:
-                        await callback_query.message.edit_text("⏳ Daily limit reached — try again after 00:00 UTC. Use /subscription to upgrade.")
-                        return
+                    from utils.subscription.quota import try_consume_quota
+                    denied = not try_consume_quota(user_id)
+                    reserved = not denied
             except Exception:
                 pass
-            await callback_query.message.edit_text("⚡️ Downloading file from server to VPS...")
+            if denied:
+                try:
+                    await callback_query.message.edit_text("⏳ Daily limit reached — try again after 00:00 UTC. Use /subscription to upgrade.")
+                except Exception:
+                    pass
+                return
+            try:
+                await callback_query.message.edit_text("⚡️ Downloading file from server to VPS...")
+            except Exception:
+                pass
             loop = asyncio.get_event_loop()
             try:
                 from utils.downloader import download_media
@@ -791,16 +871,26 @@ def register_downloader_handlers(app: Client, premium_app: Client = None):
                     await _send_followups(
                         app, callback_query.message.chat.id, followups,
                         reply_to_message_id=getattr(sent_msg, "id", None))
-                try:
-                    from utils.subscription.quota import increment_quota as _iq3
-                    _iq3(user_id)
-                except Exception:
-                    pass
+                delivered = True
 
                 DOWNLOAD_CACHE.pop(cache_id, None)
                 await log_event(f"✅ **Job Successful:** `{clean_name}` was successfully processed and sent.")
 
+            except asyncio.CancelledError:
+                if reserved and not delivered:
+                    try:
+                        from utils.subscription.quota import refund_quota
+                        refund_quota(user_id)
+                    except Exception:
+                        pass
+                raise
             except Exception as e:
+                if reserved and not delivered:
+                    try:
+                        from utils.subscription.quota import refund_quota
+                        refund_quota(user_id)
+                    except Exception:
+                        pass
                 await callback_query.message.edit_text(f"❌ Download/Upload failure.\nError: `{str(e)}`")
                 await log_event(f"❌ **Job Failure:** Extraction/Upload crashed on `{cache_data['url']}`. Details: `{str(e)}`")
             finally:
@@ -917,16 +1007,23 @@ def register_downloader_handlers(app: Client, premium_app: Client = None):
             skipped = 0
             for idx, entry in enumerate(entries, 1):
                 # per-video quota check
+                quota_reserved = False
+                item_delivered = False
+                quota_denied = False
                 try:
-                    from utils.subscription.quota import check_quota as _cqp
                     from utils.subscription.store import get_settings as _gsp
                     if _gsp().get("enabled"):
-                        okq, _, _ = _cqp(user_id)
-                        if not okq:
-                            await progress_msg.edit_text(f"⏳ Daily limit reached during playlist ({success}/{total} done). Remaining videos skipped.")
-                            break
+                        from utils.subscription.quota import try_consume_quota
+                        quota_denied = not try_consume_quota(user_id)
+                        quota_reserved = not quota_denied
                 except Exception:
                     pass
+                if quota_denied:
+                    try:
+                        await progress_msg.edit_text(f"⏳ Daily limit reached during playlist ({success}/{total} done). Remaining videos skipped.")
+                    except Exception:
+                        pass
+                    break
                 entry_url = entry["url"]
                 entry_title = entry["title"]
                 sub_cache_id = f"{cache_id}-{idx}"
@@ -990,14 +1087,24 @@ def register_downloader_handlers(app: Client, premium_app: Client = None):
                         await _send_followups(
                             app, chat_id, followups,
                             reply_to_message_id=getattr(sent_msg, "id", None))
-                    try:
-                        from utils.subscription.quota import increment_quota as _iqp2
-                        _iqp2(user_id)
-                    except Exception:
-                        pass
+                    item_delivered = True
                     success += 1
                     await log_event(f"✅ **Playlist item {idx}/{total}:** `{result['title']}` sent.")
+                except asyncio.CancelledError:
+                    if quota_reserved and not item_delivered:
+                        try:
+                            from utils.subscription.quota import refund_quota
+                            refund_quota(user_id)
+                        except Exception:
+                            pass
+                    raise
                 except Exception as e:
+                    if quota_reserved and not item_delivered:
+                        try:
+                            from utils.subscription.quota import refund_quota
+                            refund_quota(user_id)
+                        except Exception:
+                            pass
                     skipped += 1
                     try:
                         await send_reply_safe(

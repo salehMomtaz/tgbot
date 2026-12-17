@@ -625,8 +625,9 @@ async def _x_process_bridge_line(line: dict, client, queue, chat_id, bot_client,
                 header = _header_lines("X", self_label, None, None, None)
                 futs.append(_enqueue_relay(queue, chat_id,
                                lambda u=media_url, p=bool(line.get("is_photo")), h=header,
-                                      b=(line.get("text") or ""):
-                                   _x_deliver_dm_attachment(client, bot_client, chat_id, u, p, h, b)))
+                                      b=(line.get("text") or ""), mt=line.get("media_type"):
+                                   _x_deliver_dm_attachment(
+                                       client, bot_client, chat_id, u, p, h, b, mt)))
             else:
                 # Encrypted DM media — the URL requires a media key the bridge does
                 # not extract (yet). Log once and skip; never drop silently forever.
@@ -853,22 +854,51 @@ async def _x_deliver_share_photos(client, bot_client, chat_id, photo_urls, heade
                 pass
 
 
-async def _x_deliver_dm_attachment(client, bot_client, chat_id, media_url, is_photo, header_lines, body=""):
-    """Fetch a photo/video DM attachment through the authenticated twikit
-    session (ton.twitter.com URLs 401 without cookies) and send it."""
+async def _x_deliver_dm_attachment(client, bot_client, chat_id, media_url, is_photo,
+                                   header_lines, body="", media_type=None):
+    """Fetch a DM attachment through the authenticated twikit session and send it.
+
+    The bridge carries X's numeric media type (1 image, 2 gif, 3 video,
+    4 audio, 5 file, 6 svg). Older lines only had ``is_photo``; those keep the
+    old photo/video mapping.
+    """
     caption, followups = _compose_caption(header_lines, body)
     data = await _x_fetch_auth_bytes(client, media_url)
-    if not _x_media_payload_ok(data, is_photo):
+    if not _x_media_payload_ok(data, is_photo, media_type):
         raise RuntimeError(f"DM attachment invalid payload ({len(data)}B)")
-    ext = ".jpg" if is_photo else ".mp4"
+    try:
+        mt = int(media_type) if media_type is not None else (1 if is_photo else 3)
+    except (TypeError, ValueError):
+        mt = 1 if is_photo else 3
+    if mt == 1:
+        ext, attachment_kind = ".jpg", "photo"
+    elif mt == 2:
+        ext, attachment_kind = ".gif", "gif"
+    elif mt == 4:
+        ext, attachment_kind = ".m4a", "audio"
+    elif mt == 5:
+        ext, attachment_kind = ".bin", "document"
+    elif mt == 6:
+        ext, attachment_kind = ".svg", "document"
+    else:
+        ext, attachment_kind = ".mp4", "video"
     path = f"cache/df_x_dm_{int(time.time() * 1000)}{ext}"
     os.makedirs("cache", exist_ok=True)
     with open(path, "wb") as f:
         f.write(data)
     try:
-        if is_photo:
+        if attachment_kind == "photo":
             sent_msg = await bot_client.send_photo(
                 chat_id=chat_id, photo=path, caption=caption)
+        elif attachment_kind == "gif":
+            sent_msg = await bot_client.send_animation(
+                chat_id=chat_id, animation=path, caption=caption)
+        elif attachment_kind == "audio":
+            sent_msg = await bot_client.send_audio(
+                chat_id=chat_id, audio=path, caption=caption)
+        elif attachment_kind == "document":
+            sent_msg = await bot_client.send_document(
+                chat_id=chat_id, document=path, caption=caption)
         else:
             sent_msg = await bot_client.send_video(
                 chat_id=chat_id, video=path, caption=caption,
@@ -1283,6 +1313,7 @@ async def _twitter_worker(bot_client, premium_client, chat_id: int, queue) -> No
                         else:
                             break  # leave this and the rest for the next poll
                 await _state_save_owned(state, {"x"})
+                await wait_if_stopped()
                 await asyncio.sleep(_poll_interval())
                 continue
 

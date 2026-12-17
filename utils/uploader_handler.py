@@ -350,7 +350,7 @@ async def process_split_and_upload(bot_client: Client, premium_client: Client, c
             if progress_msg is not None:
                 await progress_msg.delete()
 
-    except BaseException as e:
+    except BaseException:
         # CancelledError is a BaseException: a cancelled upload must still free
         # the source file and every ffmpeg part (it used to leak all of them).
         for p in parts_list:

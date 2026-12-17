@@ -14,7 +14,6 @@ from pyrogram.types import Message, CallbackQuery
 from utils.propagation import stop
 
 import config
-from utils.gate import is_authorized
 from utils.subscription.access import can_use_extras
 from utils.shared import queue, RUNTIME_SETTINGS
 from utils.uploader_handler import process_split_and_upload

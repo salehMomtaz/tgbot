@@ -31,9 +31,9 @@ def test_ig_uses_direct_forward_proxy():
     assert cookie_refresher._proxy_for_jar("cookies/instagram/igcookies.txt") == "http://residential:8080"
 
 
-def test_ig_falls_back_to_generic_proxy():
+def test_ig_does_not_fall_back_to_generic_download_proxy():
     _set(direct=None, generic="http://generic:3128")
-    assert cookie_refresher._proxy_for_jar("cookies/instagram/igcookies.txt") == "http://generic:3128"
+    assert cookie_refresher._proxy_for_jar("cookies/instagram/igcookies.txt") is None
 
 
 def test_x_uses_proxy_when_breaker_closed():

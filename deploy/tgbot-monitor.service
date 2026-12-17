@@ -6,7 +6,7 @@
 #
 # The monitor is a STATIC GO BINARY built by install.sh into
 # __PROJECT_DIR__/build/tgbot-monitor (source: cmd/tgbot-monitor/) — see
-# docs/go-feasibility.md for the port rationale. It reads /proc and posts to
+# docs/ARCHITECTURE.md for the design. It reads /proc and posts to
 # Telegram via the raw Bot HTTP API, so it needs no venv, no interpreter, and
 # no dependency on pyrogram or the bot's event loop.
 #

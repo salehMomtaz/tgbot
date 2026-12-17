@@ -251,17 +251,18 @@ def has_real_cookie_lines(path_or_content: str, *, is_content: bool = False) -> 
 def ensure_netscape_header(path: str) -> None:
     """Create the jar with a Netscape header if missing; prepend the header to
     a header-less jar. Never overwrite existing cookies."""
-    if not os.path.exists(path) or os.path.getsize(path) == 0:
-        _atomic_write(path, _NETSCAPE_HEADER + "\n")
-        return
-    try:
-        with open(path, "r", encoding="utf-8", errors="replace") as f:
-            content = f.read()
-    except Exception:
-        return
-    if not content.strip().startswith("# Netscape"):
-        prev_mode = os.stat(path).st_mode & 0o777
-        _atomic_write(path, _NETSCAPE_HEADER + "\n" + content, mode=prev_mode)
+    with _LOCK:
+        if not os.path.exists(path) or os.path.getsize(path) == 0:
+            _atomic_write(path, _NETSCAPE_HEADER + "\n")
+            return
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as f:
+                content = f.read()
+        except Exception:
+            return
+        if not content.strip().startswith("# Netscape"):
+            prev_mode = os.stat(path).st_mode & 0o777
+            _atomic_write(path, _NETSCAPE_HEADER + "\n" + content, mode=prev_mode)
 
 
 # =========================================================================
@@ -456,20 +457,20 @@ def normalize_jar(cookie_path: str, allowed_domains: "tuple[str, ...] | None" = 
     cookies ended up in the Instagram jar; see docs/memory). Returns the number
     of lines dropped, 0 when nothing changed, or -1 when missing/unreadable.
     """
-    if not cookie_path or not os.path.exists(cookie_path) or os.path.getsize(cookie_path) == 0:
-        return -1
-    entries = _parse_cookie_lines(cookie_path)
-    if not entries:
-        return -1
-    kept: list[str] = []
-    for (domain, _path, _name), line in entries:
-        if allowed_domains and not domain_matches(domain, allowed_domains):
-            continue
-        kept.append(line)
-    dropped = len(entries) - len(kept)
-    if dropped <= 0:
-        return 0
     with _LOCK:
+        if not cookie_path or not os.path.exists(cookie_path) or os.path.getsize(cookie_path) == 0:
+            return -1
+        entries = _parse_cookie_lines(cookie_path)
+        if not entries:
+            return -1
+        kept: list[str] = []
+        for (domain, _path, _name), line in entries:
+            if allowed_domains and not domain_matches(domain, allowed_domains):
+                continue
+            kept.append(line)
+        dropped = len(entries) - len(kept)
+        if dropped <= 0:
+            return 0
         prev_mode = get_jar_mode(cookie_path)
         content = _NETSCAPE_HEADER + "\n" + "\n".join(kept) + "\n"
         _atomic_write(cookie_path, content, mode=prev_mode)

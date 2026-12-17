@@ -91,8 +91,6 @@ def _ig_resolve_raw(item: dict) -> dict | None:
       {"kind": "attachment", url, is_photo}               — photo/video uploaded straight into the chat
       {"kind": "text_urls", urls}                         — plain text containing links
     Returns None when the item carries nothing relayable."""
-    item_type = (item.get("item_type") or "").lower()
-
     # 1) XMA containers (modern clips & post/story shares)
     entries = _ig_raw_xma_entries(item)
     for e in entries:
@@ -968,7 +966,8 @@ async def _instagram_worker(bot_client, premium_client, chat_id: int, queue) -> 
         # the official app.
         try:
             ig_anti_detect.install_email_change_alert(
-                c, alert_sink=lambda msg: _post_ig_alert(bot_client, chat_id, msg))
+                c, alert_sink=lambda msg: _post_ig_alert(bot_client, chat_id, msg),
+                loop=loop)
         except Exception as e:
             logger.warning(f"[IG direct-forward] email-change handler install degraded: {e}")
         return c
@@ -983,7 +982,7 @@ async def _instagram_worker(bot_client, premium_client, chat_id: int, queue) -> 
     # on a machine cadence — that deepens the flag. Freeze for hours instead
     # (the durable fix is a human passing the checkpoint in the official app).
     # LoginRequired mid-poll is handled separately inside the loop.
-    cl = _make_client()
+    cl = await loop.run_in_executor(None, _make_client)
     login_attempt = 0
     while True:
         if not getattr(config, "IG_AUTH_ENABLED", True):
@@ -1023,7 +1022,7 @@ async def _instagram_worker(bot_client, premium_client, chat_id: int, queue) -> 
             logger.error(f"[DirectForward/IG] {e} — no further Instagram traffic "
                          f"until a fresh igcookies.txt is uploaded.")
             await _ig_wait_for_fresh_jar(cl, loop)
-            cl = _make_client()
+            cl = await loop.run_in_executor(None, _make_client)
         except (ChallengeRequired, PleaseWaitFewMinutes) as e:
             # A checkpoint is a cookie/session problem: arm the persistent latch
             # (no timed retry storm) and wait for a fresh sessionid. The alert
@@ -1047,10 +1046,10 @@ async def _instagram_worker(bot_client, premium_client, chat_id: int, queue) -> 
                 except Exception as alert_err:
                     logger.warning(f"[DirectForward/IG] checkpoint alert to chat failed: {alert_err}")
             await _ig_wait_for_fresh_jar(cl, loop)
-            cl = _make_client()
+            cl = await loop.run_in_executor(None, _make_client)
         except Exception as e:
             login_attempt += 1
-            cl = _make_client()
+            cl = await loop.run_in_executor(None, _make_client)
             if _ig_auth_failure(e):
                 # Safety net for an auth failure that escaped _ig_login (e.g. a
                 # challenge raised by the warmup). Arm the latch, notify once.
@@ -1400,10 +1399,6 @@ async def _instagram_worker(bot_client, premium_client, chat_id: int, queue) -> 
                     if new_msgs:
                         logger.info(f"[DirectForward/IG] gap fetch: thread {th.id} had {len(all_items)} items, {len(new_msgs)} new after cursor {last_seen}")
 
-                    pair_username = ""
-                    if pair:
-                        pair_username = pair.get("username", "")
-
                     item_failed = False
                     for m in new_msgs:
                         # A long gap-fetch backfill can run 30+ min; refresh the
@@ -1547,15 +1542,15 @@ async def _instagram_worker(bot_client, premium_client, chat_id: int, queue) -> 
                 if newly:
                     await _post_ig_alert(
                         bot_client, chat_id,
-                        (f"💀 **Instagram session is dead**\n\n"
-                         f"The IG cookie jar's `sessionid` is no longer accepted.\n\n"
-                         f"**All Instagram traffic is now stopped** (DM relaying, Friend "
-                         f"Media archives, cookie refresher, yt-dlp jar handoff). No "
-                         f"further attempts will be made.\n\n"
-                         f"Upload a fresh `igcookies.txt` to resume:\n"
-                         f"**Admin Console → 🍪 Cookie Jars → Instagram → ✏️ Replace**.\n\n"
-                         f"Recent jar changes: Admin Console → 🍪 Cookie Jars → "
-                         f"Instagram → 📜 History."))
+                        ("💀 **Instagram session is dead**\n\n"
+                         "The IG cookie jar's `sessionid` is no longer accepted.\n\n"
+                         "**All Instagram traffic is now stopped** (DM relaying, Friend "
+                         "Media archives, cookie refresher, yt-dlp jar handoff). No "
+                         "further attempts will be made.\n\n"
+                         "Upload a fresh `igcookies.txt` to resume:\n"
+                         "**Admin Console → 🍪 Cookie Jars → Instagram → ✏️ Replace**.\n\n"
+                         "Recent jar changes: Admin Console → 🍪 Cookie Jars → "
+                         "Instagram → 📜 History."))
                 await _stop_mqtt()
                 _set_live_client(None)
                 await _ig_wait_for_fresh_jar(cl, loop)

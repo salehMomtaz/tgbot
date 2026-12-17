@@ -694,7 +694,7 @@ async def cold_start_jitter(cl) -> None:
     session's first observable activity.
     """
     import asyncio as _asyncio
-    loop = _asyncio.get_event_loop()
+    loop = _asyncio.get_running_loop()
 
     def _read(label, fn):
         try:
@@ -706,13 +706,18 @@ async def cold_start_jitter(cl) -> None:
     # Two short reads spaced far apart. 60-90s between them gives the
     # risk model enough time to bucket this as "human-ish" rather
     # than "right-after-login burst".
-    _read("account_info", lambda: cl.account_info())
+    # account_info()/direct_threads() are blocking waits on the private API.
+    # Run each in the worker's executor so the event loop (bot updates, other
+    # relays, heartbeats) stays responsive during the minutes-long jitter.
+    await loop.run_in_executor(None, lambda: _read("account_info", lambda: cl.account_info()))
     await _asyncio.sleep(random.uniform(60, 90))
-    _read("direct_threads(20)", lambda: cl.direct_threads(amount=20))
+    await loop.run_in_executor(
+        None, lambda: _read("direct_threads(20)", lambda: cl.direct_threads(amount=20)))
     await _asyncio.sleep(random.uniform(45, 90))
     # One more pass; if the paired thread is in the top 20, fine, we
     # already saw it. If not, we just keep the cadence random.
-    _read("direct_threads(20)", lambda: cl.direct_threads(amount=20))
+    await loop.run_in_executor(
+        None, lambda: _read("direct_threads(20)", lambda: cl.direct_threads(amount=20)))
 
 
 # ---------------------------------------------------------------------------
@@ -787,7 +792,7 @@ PUBLIC_SOFT_BLOCK_STREAK_LABEL = "3+"
 # freezes per the existing challenge policy.
 # ---------------------------------------------------------------------------
 
-def install_email_change_alert(cl, alert_sink=None) -> None:
+def install_email_change_alert(cl, alert_sink=None, loop=None) -> None:
     """Register a no-op ``change_password_handler`` that detects the
     Instagram-forced-email-change flow (signalled by the handler being
     invoked), alerts the operator, and re-raises so the worker freezes.
@@ -800,6 +805,17 @@ def install_email_change_alert(cl, alert_sink=None) -> None:
     """
     if getattr(cl, "_tgbot_email_handler_hooked", False):
         return
+    # Capture the loop NOW. Callers that build the client in an executor must
+    # pass the worker's loop explicitly (get_running_loop() raises in that
+    # thread). The handler itself also runs in a worker thread later; the old
+    # code silently skipped the async alert sink there.
+    _sink_loop = loop
+    if _sink_loop is None:
+        try:
+            import asyncio as _asyncio_install
+            _sink_loop = _asyncio_install.get_running_loop()
+        except RuntimeError:
+            _sink_loop = None
 
     def _alert_handler(username):
         msg = (
@@ -824,15 +840,15 @@ def install_email_change_alert(cl, alert_sink=None) -> None:
                      f"{username}; worker freezing. {msg}")
         if alert_sink is not None:
             try:
-                loop_holder = {}
-
                 import asyncio as _asyncio
-                try:
-                    loop = _asyncio.get_event_loop()
-                except RuntimeError:
-                    loop = None
+                loop = _sink_loop
+                if loop is None:
+                    try:
+                        loop = _asyncio.get_running_loop()
+                    except RuntimeError:
+                        loop = None
                 if loop is not None and loop.is_running():
-                    _asyncio.ensure_future(alert_sink(msg), loop=loop)
+                    _asyncio.run_coroutine_threadsafe(alert_sink(msg), loop)
                 else:
                     logger.warning("[IG anti-detect] alert_sink provided but no "
                                    "running event loop; skipping async alert.")

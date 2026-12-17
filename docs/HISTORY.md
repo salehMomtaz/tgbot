@@ -315,6 +315,15 @@ change.
   `#HttpOnly_` cookies, SSRF on every route and per-hop redirects, IG watermark advanced only after a fully consumed batch, X per-account
   cursor reset on account switch, caption truncation for oversized headers, corrupt-state handling) is recorded in the current code and
   tests, not as separate history.
+- **2026-12-17 — lower-priority audit cleanup.** Removed the dead yt-dlp Instagram photo extractor
+  (`utils/downloader/instagram_post.py` and its test) and the unreachable IG no-auth→cookies download ladder now that native instagrapi owns
+  every IG link; fixed the Instagram geo negative-cache/event-loop block, cold-start reads in the executor, email-change alert loop capture,
+  atomic quota reservations/refunds, stale monitor-PID handling, `/ytch` channel-scoped search, force-join `get_chat()` resolution, playlist
+  cookie-snapshot leak and the XChat bridge (full inbox + message-requests paging, numeric media types → audio/gif/document, abort pause,
+  same-second jar reload). `run.sh` now hashes `requirements.txt`, the refresher no longer falls back to a different download proxy for
+  IG/X jars, payment credit + `sub_used_tx` commit in one store write (Stars/TON redelivery safety), and uninstall removes XChat
+  `node_modules`/Playwright caches. Rule: dead branches that claim a removed capability are bugs too; make reservations and payment
+  charge-to-plan credits atomic, and never trust a PID/second-resolution mtime alone. Regression: `tests/test_audit_regressions.py`.
 
 ## Durable lessons
 
@@ -368,7 +377,7 @@ Deliberately gone (or deliberately not part of the runtime). Do not restore any 
 | IG password/TOTP login and its config keys (`IG_DIRECT_*` credentials) | 2026-08-26 (keys/docs 2026-09-05) | instagrapi session from the operator's jar; `tools/mint_ig_session.py` for app-native creation |
 | Bale.ai frontend (`modules/bale/`, `BaleChannelHandler`, `bale_log`, `aiogram`, all `BALE_*`) | 2026-10-18 | Telegram only; extras were ported into shared modules |
 | Second IG MQTToT hybrid client, `IG_DIRECT_MQTT_ENABLED`, its test tool; `friend_media_ig_session.json`; auto-relogin loops | 2026-11-06 / 2026-11-09 | same-client `ig_realtime.py` (optional) or polling; one `direct_ig_session.json`; session-dead latch |
-| IG access through yt-dlp (jar handoff, format keyboard, link extraction, DM relay) | 2026-11-10 | instagrapi native delivery; `_resolve_jar_path` returns None for Instagram |
+| IG access through yt-dlp (jar handoff, format keyboard, link extraction, DM relay, shadow photo extractor `instagram_post.py`) | 2026-11-10 / removed 2026-12-17 | instagrapi native delivery; `_resolve_jar_path` returns None for Instagram |
 | X username/password config, separate bot account, `direct_x_cookies.json`, twikit login sessions; old X pairing rows | 2026-08-08 onward | shared `xcookies.txt`, self-DM, XChat bridge; peers only through the link handshake |
 | Rich messages with inline media (album/collage helpers) | 2026-11-08 | normal media message plus a text-only rich follow-up |
 | Root `generate_session.py`; old single-file modules (`modules/admin.py`, `modules/direct_forward.py`, `utils/downloader.py`, `utils/logger.py`) | 2026-08-30 / 2026-08-10 | in-chat session generation; split packages |
