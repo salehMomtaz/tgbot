@@ -136,7 +136,8 @@ reason matters more than preserving the wording. Historical evidence is in
     when the provider is down; do not add a cookies-only/no-auth YouTube path.
     The provider must bind **only 127.0.0.1** (the `// TGBOT_LOCALHOST_PATCH`
     marker / upstream native loopback for current bgutil). Default endpoint
-    port comes from `YTDLP_POT_PORT` (default `4416`); don't hardcode `4417`.
+    port comes from `YTDLP_POT_PORT` (default `4416`; czech's `.env` overrides
+    it to `4417`). Don't hardcode either — always read config.
     **Never pin a single YouTube player client** — `YTDLP_POT_PLAYER_CLIENT`
     ships empty; `mweb`/`web` alone return storyboards only. Regression:
     `tests/test_pot_player_client.py`.
