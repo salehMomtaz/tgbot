@@ -152,6 +152,25 @@ async function buildCKeyMap(keyChangeB64s, myUserId, identityKey) {
   return map;
 }
 
+// XChat contents-encryption v1 (rolled out 2026-12-17). A MessageCreateEvent
+// whose contents_encryption_version (field 112) is >= 1 is encrypted under a
+// per-message key, not the conversation key:
+//   HKDF-SHA256(ikm=conversation_key, salt="xchat-message-key",
+//               info="{sender_id}:{message_id}", length=32)
+// (xdevplatform/chat-xdk docs/CRYPTO.md; mautrix/twitter messagekeys.go).
+// Older decoders try only the conversation key and silently skip these events.
+async function deriveMessageKey(conversationKey, senderId, messageId) {
+  const base = await crypto.subtle.importKey("raw", conversationKey, "HKDF", false, ["deriveBits"]);
+  const sender = /^\d+$/.test(String(senderId)) ? String(BigInt(senderId)) : String(senderId);
+  const bits = await crypto.subtle.deriveBits({
+    name: "HKDF",
+    hash: "SHA-256",
+    salt: new TextEncoder().encode("xchat-message-key"),
+    info: new TextEncoder().encode(`${sender}:${messageId}`),
+  }, base, 256);
+  return new Uint8Array(bits);
+}
+
 // Fetch and decode every message event with seq > `since` from the self-conversation,
 // newest-first. Returns decoded canonical lines in ascending seq order.
 async function fetchNewMessages(client, convId, since, id) {
@@ -178,9 +197,14 @@ async function fetchNewMessages(client, convId, since, id) {
       if (!mce) continue;
       let msg;
       const cKeyVer = thriftStr(mce[101]);
+      const encVer = Number(mce[112] ?? 0);
       if (cKeyVer) {
-        const cKey = cKeyMap[cKeyVer];
+        let cKey = cKeyMap[cKeyVer];
         if (!cKey) continue;
+        if (encVer >= 1) {
+          // v1: per-message key derived from sender id + message id.
+          cKey = await deriveMessageKey(cKey, thriftStr(ev[3]), thriftStr(ev[2]));
+        }
         const plain = decryptBody(mce[100], cKey);
         if (!plain) continue;
         msg = decodeContents(plain);

@@ -34,6 +34,18 @@ def test_home_page_identity_fallback_seeds_client_user():
     assert viewer_at < fallback.start() < recover_at, "fallback must run between viewer() and recover()"
 
 
+def test_v1_message_key_derivation_is_wired():
+    # XChat contents-encryption v1 (field 112 >= 1) derives a per-message key
+    # from the conversation key; the old conversation-key-only path cannot
+    # decrypt these messages (silent decryptFail storm).
+    assert "xchat-message-key" in BRIDGE
+    assert "HKDF" in BRIDGE
+    assert "deriveMessageKey" in BRIDGE
+    assert "mce[112]" in BRIDGE
+    assert "thriftStr(ev[3])" in BRIDGE and "thriftStr(ev[2])" in BRIDGE
+    assert BRIDGE.index("async function deriveMessageKey") < BRIDGE.index("cKey = await deriveMessageKey")
+
+
 def test_emusks_floor_tracks_latest_known_good():
     spec = PKG["dependencies"]["emusks"]
     m = re.match(r"^\^?(\d+)\.(\d+)\.(\d+)$", spec)
