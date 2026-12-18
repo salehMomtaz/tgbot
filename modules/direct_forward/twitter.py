@@ -1313,6 +1313,11 @@ async def _twitter_worker(bot_client, premium_client, chat_id: int, queue) -> No
                         else:
                             break  # leave this and the rest for the next poll
                 await _state_save_owned(state, {"x"})
+                # A completed bridge poll with no new messages still proves
+                # this worker is alive. Without this the bridge-only path only
+                # stamped the heartbeat while relaying lines, so 30 quiet
+                # minutes produced a false "X silent" watchdog alert.
+                mark_worker_alive("x")
                 await wait_if_stopped()
                 await asyncio.sleep(_poll_interval())
                 continue

@@ -379,6 +379,15 @@ def test_xchat_bridge_pages_inbox_requests_and_preserves_media_type():
     assert 'media_type: typeof type === "number" ? type : null' in src
 
 
+def test_x_bridge_poll_marks_heartbeat_even_when_idle():
+    root = Path(__file__).resolve().parents[1]
+    src = (root / "modules/direct_forward/twitter.py").read_text(encoding="utf-8")
+    start = src.index("if bridge_present:")
+    end = src.index("msgs = await _x_fetch_self_messages(client, conv_id)", start)
+    branch = src[start:end]
+    assert 'mark_worker_alive("x")' in branch
+
+
 def test_x_media_types_allow_audio_and_reject_html():
     from modules.direct_forward.common import _x_media_payload_ok
 
